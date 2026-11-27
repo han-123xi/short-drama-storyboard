@@ -265,6 +265,8 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     appearance_anchors = ((doc.get("assets") or {}).get("角色外观锚点") or {})
 
     img_ByName = {r["name"]: r["tag"] for r in (group.get("image_refs") or []) if r.get("kind") == "character"}
+    scene_refs = [r for r in (group.get("image_refs") or []) if r.get("kind") in ("scene", "composite_scene")]
+    prop_refs = [r for r in (group.get("image_refs") or []) if r.get("kind") == "prop"]
     aud_ByName = {r["speaker"]: r["tag"] for r in (group.get("audio_refs") or [])}
 
     ref_lines = []
@@ -318,9 +320,17 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             person_clauses.append(f"{tag_prefix}{entry_note}{exit_note}：{detail}")
 
         prev_link = f"承接上组状态：{group['transition_note']}。" if group.get("transition_note") else ""
+        scene_lock_clause = (
+            f"场景空间结构、家具陈设与环境色温光影严格参考{scene_refs[0]['tag']}。"
+            if scene_refs else ""
+        )
+        prop_lock_clause = (
+            "关键道具外观参考" + "、".join(f"{p['name']}（{p['tag']}）" for p in prop_refs) + "。"
+            if prop_refs else ""
+        )
         height_clause = f" {heights.rstrip('。')}。" if heights else ""
         spatial_text = (
-            f"本组仅 {names_str} 入画{vo_clause}。{prev_link}{axis.rstrip('。')}。"
+            f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
             f"{'；'.join(person_clauses)}。{height_clause}"
         ).strip()
 
@@ -426,7 +436,11 @@ def render_episode_markdown(
         out = []
         for k, v in d.items():
             p = v.get("path", "") if isinstance(v, dict) else str(v or "")
-            out.append(f"`@{k}`（`{p}`）" if p else f"`@{k}`")
+            if p and not p.startswith("["):
+                uri = "file:///" + p.replace("\\", "/").lstrip("/")
+                out.append(f"[@{k}](<{uri}>)")
+            else:
+                out.append(f"`@{k}`（`{p}`）" if p else f"`@{k}`")
         return "、".join(out)
 
     group_direct_blocks = []
@@ -499,6 +513,9 @@ def render_episode_markdown(
     lang = params.get("台词语言", "en")
     rate_val = (params.get("标准语速") or {}).get(lang, 2.2)
     diag_list = "、".join(f"[`{k}`](./调度图/{v})" for k, v in scene_diagrams.items()) or "无"
+    diag_previews = "\n\n".join(
+        f"![{k}总览调度图](./调度图/{v})" for k, v in scene_diagrams.items()
+    )
 
     mapping = {
         "剧名": str(meta.get("剧名", "")),
@@ -519,6 +536,7 @@ def render_episode_markdown(
         "场景清单": fmt_asset_dict(assets.get("场景") or {}),
         "道具清单": fmt_asset_dict(assets.get("道具") or {}),
         "调度图清单": diag_list,
+        "调度图预览区": diag_previews,
         "视觉弧线": str(vd.get("arc") or "未填写"),
         "母题物件": str(vd.get("motif_prop") or "无特定母题物件"),
         "场景光源": str(vd.get("scene_lights") or "顺应各场景原图固有光源"),
