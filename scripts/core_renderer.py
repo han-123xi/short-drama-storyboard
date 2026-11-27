@@ -1,13 +1,11 @@
 # -*- coding: utf-8 -*-
-"""双视图确定性渲染与归一化模块：
+"""单文件确定性渲染与归一化模块：
 1. 自动计算时间轴、逐句语音秒数、本组首次出场素材序 (@图片1..N, @音频1..M)、首尾空间快照；
-2. 渲染零内部符号污染的 Seedance 2.5 直投提示词（第N组.txt + 上传清单.txt）；
-3. 渲染人类与审片子代理阅读的《审阅稿.md》与《审片焦点包.md》。
+2. 将全集概览、每组上传顺序、纯净可一键复制的 Seedance 2.5 直投提示词代码块、逐镜锚点表与审片结论合并渲染进唯一交付文档《分镜.md》。
 """
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from string import Template
 
 import core_diagram
@@ -17,9 +15,6 @@ import core_voice
 class UnicodeTemplate(Template):
     idpattern = r"[^\W\d]\w*"
     bracedidpattern = r"[^\W\d]\w*"
-
-
-INTERNAL_CODE_RE = re.compile(r"(?<![A-Za-z0-9@])(?:[A-Z]{1,2}\d{1,2}[A-Z]?)(?![A-Za-z0-9])")
 
 
 def effective_params(ruleset: dict, doc: dict) -> dict:
@@ -44,12 +39,30 @@ def _source_map(doc: dict) -> dict[str, dict]:
 
 
 def _character_base_name(asset_key: str) -> str:
-    """将 '斯嘉丽-黑色大衣' 归一为基础角色名 '斯嘉丽'，用于防同角色多套衣服同时上传。"""
     raw = str(asset_key or "").strip()
     for sep in ("-", "·", "_"):
         if sep in raw:
             return raw.split(sep, 1)[0].strip()
     return raw
+
+
+def _build_state_summary(entries: list, positions: dict, props_note: str) -> str:
+    parts = []
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        pos_info = positions.get(str(e.get("pos") or "")) or {}
+        anchor = e.get("anchor") or pos_info.get("anchor") or ""
+        side = e.get("screen_side") or ""
+        posture = e.get("posture") or "站立"
+        facing = e.get("facing") or ""
+        holding = e.get("holding") or "未持物"
+        seg = " ".join(x for x in [e.get("name", ""), side, anchor, posture, facing, holding] if x)
+        if seg:
+            parts.append(seg)
+    if props_note:
+        parts.append(str(props_note))
+    return "；".join(parts) if parts else "（无实景固定站位）"
 
 
 def normalize_doc(doc: dict, ruleset: dict) -> dict:
@@ -64,11 +77,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
     scene_assets = assets.get("场景") or {}
     prop_assets = assets.get("道具") or {}
     vo_roles = set(doc.get("vo_characters") or [])
-    for s_item in doc.get("source_items") or []:
-        if s_item.get("voice_type") == "VO" and s_item.get("speaker"):
-            # 若该角色在全集仅以 VO 出现且被显式标为画外，保持在 vo_roles
-            pass
-
     positions = doc.get("positions") or {}
 
     for gi, group in enumerate(doc.get("groups") or [], 1):
@@ -77,40 +85,34 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
         first_onscreen_order: list[str] = []
         first_voice_order: list[str] = []
 
-        # 组级声称的在场人物字典/列表：[{"name": "拉斐尔", "pos": "S0", "screen_side": "画面右侧", ...}]
         present_entries = group.get("present") or []
-        present_by_name = {}
-        for entry in present_entries:
-            if isinstance(entry, dict) and entry.get("name"):
-                present_by_name[str(entry["name"])] = entry
+        present_by_name = {
+            str(entry["name"]): entry
+            for entry in present_entries
+            if isinstance(entry, dict) and entry.get("name")
+        }
 
         for si, shot in enumerate(group.get("shots") or [], 1):
             shot["n"] = si
             sec_raw = shot.get("seconds")
             if isinstance(sec_raw, (int, float)) and not isinstance(sec_raw, bool):
-                # 保留原值以便 integer_seconds 检查器抓出小数错误，若是整数则转 int
                 sec_val = int(round(sec_raw)) if abs(float(sec_raw) - round(float(sec_raw))) < 1e-9 else float(sec_raw)
             else:
                 sec_val = 2
                 shot["seconds"] = sec_val
 
-            if "start" not in shot or shot.get("_auto_timeline", True):
-                if shot.get("_manual_timeline"):
-                    pass
-                else:
-                    shot["start"] = cursor
-                    cursor = cursor + sec_val if isinstance(sec_val, int) and isinstance(cursor, int) else round(cursor + float(sec_val), 2)
-                    shot["end"] = cursor
-            else:
+            if shot.get("_manual_timeline"):
                 cursor = shot.get("end", cursor)
+            else:
+                shot["start"] = cursor
+                cursor = cursor + sec_val if isinstance(sec_val, int) and isinstance(cursor, int) else round(cursor + float(sec_val), 2)
+                shot["end"] = cursor
 
-            # 统计本镜首次入画人物顺序
             for cname in (shot.get("onscreen") or []):
                 cname_s = str(cname).strip()
                 if cname_s and cname_s not in vo_roles and cname_s not in first_onscreen_order:
                     first_onscreen_order.append(cname_s)
 
-            # 计算本镜语音时长 & 首次发声顺序
             total_v = 0.0
             quotes = shot.get("quotes") or []
             for q in quotes:
@@ -123,7 +125,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
                 if spk and spk not in first_voice_order:
                     first_voice_order.append(spk)
 
-                # 允许超4秒长句拆成非重叠前后半句 part_text，否则直接取原文权威台词
                 if src and not q.get("text"):
                     q["text"] = src["text"]
                 q_text = str(q.get("text") or "").strip()
@@ -135,7 +136,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
                 try:
                     v_sec = core_voice.calc_voice_seconds(q_text, q_lang, q_rate)
                 except ValueError:
-                    # 含非法混语字符时交由 N-06 拦截，先按词/字粗估秒数
                     v_sec = 2.0
                 q["seconds"] = v_sec
                 total_v += v_sec
@@ -146,7 +146,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
             else:
                 shot["voice_seconds"] = None
 
-        # 补齐本组 present 中声明但未在单镜 onscreen 单独点名的常驻在场人物
         for cname in present_by_name:
             if cname not in vo_roles and cname not in first_onscreen_order:
                 first_onscreen_order.append(cname)
@@ -155,7 +154,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
             g_sum = sum(float(s.get("seconds", 0)) for s in (group.get("shots") or []))
             group["seconds"] = int(round(g_sum)) if abs(g_sum - round(g_sum)) < 1e-9 else round(g_sum, 2)
 
-        # 自动生成本组按首次出场顺序排列的参考图片与音频绑定（若作者未手动强制覆盖）
         if not group.get("_manual_refs"):
             costume_map = group.get("costume_map") or {}
             single_portraits = assets.get("单人切图") or {}
@@ -241,7 +239,6 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
             group["_first_onscreen_order"] = first_onscreen_order
             group["_first_voice_order"] = first_voice_order
 
-        # 自动合成首尾空间状态快照（若作者未手写，从 present + positions + end_state_delta 自动生成）
         if not group.get("start_state"):
             group["start_state"] = _build_state_summary(present_entries, positions, group.get("start_props_note", ""))
         if not group.get("end_state"):
@@ -251,27 +248,7 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
     return doc
 
 
-def _build_state_summary(entries: list, positions: dict, props_note: str) -> str:
-    parts = []
-    for e in entries or []:
-        if not isinstance(e, dict):
-            continue
-        pos_info = positions.get(str(e.get("pos") or "")) or {}
-        anchor = e.get("anchor") or pos_info.get("anchor") or ""
-        side = e.get("screen_side") or ""
-        posture = e.get("posture") or "站立"
-        facing = e.get("facing") or ""
-        holding = e.get("holding") or "未持物"
-        seg = " ".join(x for x in [e.get("name", ""), side, anchor, posture, facing, holding] if x)
-        if seg:
-            parts.append(seg)
-    if props_note:
-        parts.append(str(props_note))
-    return "；".join(parts) if parts else "（无实景固定站位）"
-
-
 def _clean_for_direct(text: str, positions: dict) -> str:
-    """确保进入 Seedance 直投文本的字符串不含内部点位码。"""
     out = str(text or "").strip()
     for code, info in (positions or {}).items():
         anchor = str((info or {}).get("anchor") or "").strip()
@@ -281,7 +258,7 @@ def _clean_for_direct(text: str, positions: dict) -> str:
 
 
 def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) -> str:
-    """渲染单组 Seedance 2.5 纯净直投提示词文本。"""
+    """渲染单组 Seedance 2.5 纯净直投提示词文本（供嵌入 分镜.md 代码块及 N-05 纯净度检查）。"""
     params = effective_params(ruleset, doc)
     positions = doc.get("positions") or {}
     heights = ((doc.get("assets") or {}).get("身高比例") or "")
@@ -309,7 +286,6 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     if not ref_lines:
         ref_lines.append("- （本组无外部图片/音频绑定，按下方文字描述直接生成）")
 
-    # 构建纯净自然语言【主体与空间关系】
     if group.get("is_flashback"):
         spatial_text = str(group.get("spatial_prose") or "本组为独立回忆片段，不绑定固定实景图，按各时间段具体环境与人物关系生成。")
     else:
@@ -348,7 +324,6 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             f"{'；'.join(person_clauses)}。{height_clause}"
         ).strip()
 
-    # 构建纯净整数秒时间轴镜头
     shot_lines = []
     onscreen_total = len(group.get("present") or [])
     for shot in group.get("shots") or []:
@@ -382,7 +357,6 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             else:
                 q_parts.append(f"{spk}台词（{emo}{ref_hint}）：“{txt}”")
 
-        # 若有人开口对白且同镜还有其他在场人物，明确写其余人物自然闭口（防错嘴/防冒字幕）
         silent_clause = ""
         if q_parts and any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or [])):
             shot_onscreen = shot.get("onscreen") or [e.get("name") for e in (group.get("present") or [])]
@@ -421,42 +395,18 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         "时间轴镜头列表": "\n".join(shot_lines),
         "排除内容列表": "、".join(exclusions),
     }
-    return UnicodeTemplate(tpl_text).substitute(mapping).strip() + "\n"
+    return UnicodeTemplate(tpl_text).substitute(mapping).strip()
 
 
-def render_upload_manifest(doc: dict) -> str:
-    """生成全集文字版《上传清单.txt》，供用户在即梦/火山方舟网页端按序上传。"""
-    meta = doc.get("meta") or {}
-    lines = [
-        f"《{meta.get('剧名', '')}》{meta.get('集数', '')}（{meta.get('版本', 'v01')}）Seedance 2.5 网页端按序上传清单",
-        "=" * 68,
-        "说明：请每组严格按下方编号顺序依次上传图片与音频，确保与提示词中的 @图片1..N、@音频1..M 一一对应。",
-        "",
-    ]
-    for g in doc.get("groups") or []:
-        gn = g.get("n")
-        gtitle = g.get("title") or g.get("scene") or f"第{gn}组"
-        lines.append(f"【第{gn}组：{gtitle}｜时长 {core_diagram.fmt_seconds(g.get('seconds', 0))} 秒｜视觉配方：{g.get('recipe', '未标')}】")
-        imgs = g.get("image_refs") or []
-        auds = g.get("audio_refs") or []
-        if imgs:
-            lines.append("  图片上传顺序：")
-            for item in imgs:
-                lines.append(f"    {item['tag']}  ->  {item['path']}  （{item['desc']}）")
-        else:
-            lines.append("  图片上传顺序：（无图片参考，纯文本生成）")
-        if auds:
-            lines.append("  音频上传顺序：")
-            for item in auds:
-                lines.append(f"    {item['tag']}  ->  {item['path']}  （{item['desc']}）")
-        else:
-            lines.append("  音频上传顺序：（本组无角色发声）")
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def render_review_markdown(doc: dict, ruleset: dict, tpl_main: str, scene_diagrams: dict[str, str]) -> str:
-    """渲染人类导演与审片子代理阅读的《审阅稿.md》。"""
+def render_episode_markdown(
+    doc: dict,
+    ruleset: dict,
+    tpl_main: str,
+    tpl_direct: str,
+    scene_diagrams: dict[str, str],
+    audit_rec: dict | None = None,
+) -> str:
+    """将整集所有信息（上传顺序 + 可一键复制的直投提示词 + 锚点核对表 + 审片记录）合并渲染为单一《分镜.md》。"""
     params = effective_params(ruleset, doc)
     meta = doc.get("meta") or {}
     assets = doc.get("assets") or {}
@@ -479,40 +429,72 @@ def render_review_markdown(doc: dict, ruleset: dict, tpl_main: str, scene_diagra
             out.append(f"`@{k}`（`{p}`）" if p else f"`@{k}`")
         return "、".join(out)
 
-    group_blocks = []
+    group_direct_blocks = []
+    trace_blocks = []
+
     for g in doc.get("groups") or []:
         gn = g.get("n")
+        gtitle = g.get("title") or g.get("scene") or f"第{gn}组"
+        gsec = core_diagram.fmt_seconds(g.get("seconds", 0))
         scene_key = str(g.get("scene") or "独立回忆（无固定场景）")
         diag_link = (
             f"[{scene_key}调度图](./调度图/{scene_diagrams[scene_key]})"
-            if scene_key in scene_diagrams else "（回忆组不绑场景图）"
+            if scene_key in scene_diagrams else "独立回忆（不绑场景图）"
         )
-        b = [
-            f"### 第 {gn} 组：{g.get('title', scene_key)}（{core_diagram.fmt_seconds(g.get('seconds', 0))} 秒｜配方：`{g.get('recipe', '')}`）",
+
+        imgs = g.get("image_refs") or []
+        auds = g.get("audio_refs") or []
+        img_str = " ｜ ".join(f"`{i['tag']}` → `{i['path']}`（{i['desc']}）" for i in imgs) if imgs else "无图片"
+        aud_str = " ｜ ".join(f"`{a['tag']}` → `{a['path']}`（{a['desc']}）" for a in auds) if auds else "无音频"
+
+        direct_prompt = render_direct_group(doc, g, ruleset, tpl_direct)
+
+        gb = [
+            f"### 第 {gn} 组：{gtitle}（{gsec} 秒｜视觉配方：`{g.get('recipe', '')}`）",
             "",
-            f"- **【生成目标】**：{g.get('goal', '')}",
-            f"- **【配方意图】**：{g.get('recipe_reason', '服务本组核心戏剧张力')}",
-            f"- **【场景与调度图】**：`{scene_key}` ｜ {diag_link}",
-            f"- **【机位与轴线锁】**：{g.get('camera_lock', '')}",
-            f"- **【开场空间状态】**：{g.get('start_state', '')}",
-            f"- **【收尾空间状态】**：{g.get('end_state', '')}",
+            f"- **场景与调度**：{diag_link}",
+            f"- **按序上传图片**：{img_str}",
+            f"- **按序上传音频**：{aud_str}",
             "",
-            "| 镜号 | 时间轴 | 景别 / 机位 / 焦距 | 构图 / 光影 / 运镜 | 画面动作、台词与原稿锚点 |",
-            "| :---: | :---: | :--- | :--- | :--- |",
+            "```text",
+            direct_prompt,
+            "```",
+            "",
+        ]
+        group_direct_blocks.append("\n".join(gb))
+
+        tb = [
+            f"#### 第 {gn} 组：{gtitle}（开场：{g.get('start_state', '')} → 收尾：{g.get('end_state', '')}）",
+            "",
+            "| 镜号 | 时间轴 | 景别/机位/焦距 | 原稿锚点与语音核算 |",
+            "| :---: | :---: | :--- | :--- |",
         ]
         for s in g.get("shots") or []:
             t_span = f"{core_diagram.fmt_seconds(s.get('start', 0))}-{core_diagram.fmt_seconds(s.get('end', 0))}s"
             col_cam = " / ".join(x for x in [s.get("scale", ""), s.get("angle", ""), s.get("lens", "")] if x)
-            col_aes = "；".join(x for x in [s.get("composition", ""), s.get("lighting", ""), s.get("camera_move", "固定")] if x)
             q_txts = [
-                f"`[{q.get('source_id')}]` {q.get('speaker')}({q.get('voice_type','对白')}/{q.get('emotion','')}): \"{q.get('text')}\" ({q.get('seconds')}s)"
+                f"`[{q.get('source_id')}]` {q.get('speaker')}({q.get('voice_type','对白')}): \"{q.get('text')}\" ({q.get('seconds')}s)"
                 for q in (s.get("quotes") or [])
             ]
             a_refs = [f"`[{aid}]`" for aid in (s.get("action_refs") or [])]
             detail = " ".join(a_refs + [str(s.get("action", ""))] + q_txts)
-            b.append(f"| S{s.get('n')} | {t_span} | {col_cam} | {col_aes} | {detail} |")
-        b.append("")
-        group_blocks.append("\n".join(b))
+            tb.append(f"| S{s.get('n')} | {t_span} | {col_cam} | {detail} |")
+        tb.append("")
+        trace_blocks.append("\n".join(tb))
+
+    if audit_rec:
+        audit_lines = [
+            f"- **结论**：`{audit_rec.get('verdict')}`（模式：`{audit_rec.get('mode')}`，第 `{audit_rec.get('round', 1)}` 轮，SHA-256：`{audit_rec.get('sb_sha256')}`）",
+            f"- **总结**：{audit_rec.get('summary', '')}",
+            "",
+            "| 检查项 | 状态 | 核验证据 |",
+            "| :---: | :---: | :--- |",
+        ]
+        for c in audit_rec.get("checks") or []:
+            audit_lines.append(f"| `{c.get('id')}` | **{c.get('status')}** | {c.get('evidence', '')} |")
+        audit_block = "\n".join(audit_lines)
+    else:
+        audit_block = "（待独立子代理审片通过后自动嵌入终审记录）"
 
     lang = params.get("台词语言", "en")
     rate_val = (params.get("标准语速") or {}).get(lang, 2.2)
@@ -540,13 +522,15 @@ def render_review_markdown(doc: dict, ruleset: dict, tpl_main: str, scene_diagra
         "视觉弧线": str(vd.get("arc") or "未填写"),
         "母题物件": str(vd.get("motif_prop") or "无特定母题物件"),
         "场景光源": str(vd.get("scene_lights") or "顺应各场景原图固有光源"),
-        "分组审阅正文": "\n".join(group_blocks),
+        "分组直投正文": "\n".join(group_direct_blocks).rstrip(),
+        "逐镜核对表": "\n".join(trace_blocks).rstrip(),
+        "审片结论块": audit_block,
     }
     return UnicodeTemplate(tpl_main).substitute(mapping).strip() + "\n"
 
 
 def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str:
-    """生成喂给只读审片子代理的极简《审片焦点包.md》。"""
+    """生成喂给只读审片子代理的极简《审片焦点包.md》（仅存于工作目录 .build_staging）。"""
     meta = doc.get("meta") or {}
     notes = (doc.get("notes") or {}).get("user_requirements") or []
     lines = [
@@ -567,6 +551,6 @@ def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str
     lines += [
         "",
         "## 审片操作要求",
-        "请对照 `references/审片清单.md` 的 8 项标准，结合原剧本、场景/调度图、`审阅稿.md` 与 `直投/*.txt` 逐项核查，并将结论写入工作目录下的 `审片记录.json`。",
+        "请对照 `references/审片清单.md` 的 8 项标准，结合原剧本、场景/调度图与 `.build_staging/分镜.md` 逐项核查，并将结论写入工作目录下的 `审片记录.json`。",
     ]
     return "\n".join(lines) + "\n"

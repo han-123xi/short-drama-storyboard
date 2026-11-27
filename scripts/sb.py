@@ -5,7 +5,7 @@
   prepare        读取 .md/.docx 剧本与资产目录 -> 抽取100%台词与△动作 -> 测算时长下界 -> 出0.01网格图 -> 生成 分镜.sb.json
   crop-portrait  从横版角色设定板切出干净无字单人正视图（供同组 >5 人时稳定绑定）
   build          自动归一化 -> 局部返修保护锁检查 -> 37条M层机器硬门 -> 生成 .build_staging 预览与《审片焦点包.md》
-  publish        复验M层全绿 + 核验《审片记录.json》通过且SHA-256与当前草稿一致 -> 原子发布 直投/*.txt + 上传清单.txt + 审阅稿.md + 调度图
+  publish        复验M层全绿 + 核验《审片记录.json》通过且SHA-256与当前草稿一致 -> 原子输出单一《分镜.md》（内嵌全部组直投提示词代码块与上传序）及调度图
 """
 from __future__ import annotations
 
@@ -331,7 +331,7 @@ def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_gr
     sb_hash = sha256_bytes(normalized_text.encode("utf-8"))
 
     tpl_direct = (TPL_DIR / "直投单组.txt.tpl").read_text(encoding="utf-8")
-    tpl_review = (TPL_DIR / "审阅稿.md.tpl").read_text(encoding="utf-8")
+    tpl_main = (TPL_DIR / "分镜.md.tpl").read_text(encoding="utf-8")
 
     findings = core_validator.validate(doc, ruleset, direct_tpl_text=tpl_direct)
     staging = workdir / ".build_staging"
@@ -349,18 +349,9 @@ def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_gr
         }
 
     staging.mkdir(parents=True, exist_ok=True)
-    direct_dir = staging / "直投"
-    direct_dir.mkdir(parents=True, exist_ok=True)
-
-    for g in doc.get("groups") or []:
-        g_txt = core_renderer.render_direct_group(doc, g, ruleset, tpl_direct)
-        (direct_dir / f"第{g['n']}组.txt").write_text(g_txt, encoding="utf-8")
-
-    (direct_dir / "上传清单.txt").write_text(core_renderer.render_upload_manifest(doc), encoding="utf-8")
-
     diag_map = core_diagram.render_all_diagrams(doc, staging / "调度图")
-    review_md = core_renderer.render_review_markdown(doc, ruleset, tpl_review, diag_map)
-    (staging / "审阅稿.md").write_text(review_md, encoding="utf-8")
+    episode_md = core_renderer.render_episode_markdown(doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=None)
+    (staging / "分镜.md").write_text(episode_md, encoding="utf-8")
 
     packet_md = core_renderer.render_auditor_packet(doc, sb_hash, findings.soft)
     (staging / "审片焦点包.md").write_text(packet_md, encoding="utf-8")
@@ -383,7 +374,7 @@ def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_gr
         "shots": manifest["shots"],
         "total_seconds": manifest["total_seconds"],
         "soft_warnings": findings.soft,
-        "next_step": "请拉起独立只读审片子代理阅读 .build_staging/审片焦点包.md + 审阅稿.md + 直投/*.txt + 调度图/*.png，并将审片结论写入 审片记录.json，通过后执行 sb.py publish。",
+        "next_step": "请拉起独立只读审片子代理阅读 .build_staging/审片焦点包.md + 分镜.md + 调度图/*.png，并将审片结论写入 审片记录.json，通过后执行 sb.py publish。",
     }
 
 
@@ -484,32 +475,21 @@ def cmd_publish(args) -> int:
     staging_src = Path(payload["staging_dir"])
     pub_tmp = Path(tempfile.mkdtemp(prefix=".pub-", dir=str(workdir)))
     try:
-        shutil.copytree(staging_src / "直投", pub_tmp / "直投")
+        ruleset = load_ruleset()
+        tpl_direct = (TPL_DIR / "直投单组.txt.tpl").read_text(encoding="utf-8")
+        tpl_main = (TPL_DIR / "分镜.md.tpl").read_text(encoding="utf-8")
+        audit_rec = read_json_strict(review_path)
+
+        diag_map = {}
         if (staging_src / "调度图").is_dir():
             shutil.copytree(staging_src / "调度图", pub_tmp / "调度图")
-        shutil.copy2(staging_src / "审阅稿.md", pub_tmp / "审阅稿.md")
+            for g in doc.get("groups") or []:
+                if not g.get("is_flashback") and g.get("scene"):
+                    skey = str(g["scene"])
+                    diag_map[skey] = core_diagram.diagram_filename(skey)
 
-        audit_rec = read_json_strict(review_path)
-        (pub_tmp / "审片记录.md").write_text(render_audit_markdown(audit_rec), encoding="utf-8")
-
-        artifacts = {}
-        for p in sorted(pub_tmp.rglob("*")):
-            if p.is_file():
-                artifacts[str(p.relative_to(pub_tmp)).replace("\\", "/")] = sha256_file(p)
-
-        check_summary = {
-            "published": True,
-            "published_at": now_iso(),
-            "sb_sha256": sb_hash,
-            "audit_mode": audit_rec.get("mode"),
-            "audit_round": audit_rec.get("round", 1),
-            "groups": payload["groups"],
-            "shots": payload["shots"],
-            "total_seconds": payload["total_seconds"],
-            "soft_warnings": payload["soft_warnings"],
-            "artifacts": artifacts,
-        }
-        (pub_tmp / "检查结果.json").write_text(json.dumps(check_summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        final_md = core_renderer.render_episode_markdown(doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=audit_rec)
+        (pub_tmp / "分镜.md").write_text(final_md, encoding="utf-8")
         atomic_publish(pub_tmp, final_dir)
     except Exception as exc:
         shutil.rmtree(pub_tmp, ignore_errors=True)
@@ -519,8 +499,7 @@ def cmd_publish(args) -> int:
     print(json.dumps({
         "ok": True,
         "published": True,
-        "out": str(final_dir),
-        "direct_prompts": sorted(str(p.name) for p in (final_dir / "直投").glob("*.txt")),
+        "out_file": str(final_dir / "分镜.md"),
         "total_seconds": payload["total_seconds"],
         "groups": payload["groups"],
         "shots": payload["shots"],

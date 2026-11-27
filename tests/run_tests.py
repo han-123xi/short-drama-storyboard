@@ -297,7 +297,7 @@ def main() -> int:
             proc = run_sb(["build", "--dir", str(wdir)])
             codes = extract_hard_codes(proc)
             if expected_code is None:
-                ok = (proc.returncode == 0) and (wdir / ".build_staging" / "直投" / "第1组.txt").is_file()
+                ok = (proc.returncode == 0) and (wdir / ".build_staging" / "分镜.md").is_file()
             else:
                 ok = (proc.returncode == 1) and (expected_code in codes) and not (wdir / ".build_staging").exists()
             results.append({
@@ -344,10 +344,10 @@ def main() -> int:
             "exit": p_ok_pub.returncode,
             "ok": (
                 p_ok_pub.returncode == 0
-                and (out_dir / "直投" / "第1组.txt").is_file()
-                and (out_dir / "直投" / "上传清单.txt").is_file()
-                and (out_dir / "审阅稿.md").is_file()
-                and (out_dir / "审片记录.md").is_file()
+                and (out_dir / "分镜.md").is_file()
+                and not (out_dir / "直投").exists()
+                and not (out_dir / "审阅稿.md").exists()
+                and not (out_dir / "检查结果.json").exists()
                 and (out_dir / "调度图" / "客厅.png").is_file()
             ),
         })
