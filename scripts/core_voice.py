@@ -19,7 +19,7 @@ EPISODE_RE = re.compile(r"第\s*(\d+)\s*集")
 STAGE_PREFIX_RE = re.compile(r"^\s*[△▷▲▶]\s*(.+?)\s*$")
 # 匹配纯标题/说明/场号头（不当作具体镜头动作）
 META_LINE_RE = re.compile(
-    r"^\s*(?:#+.*|《.*》|说明[:：].*|第\s*[一二三四五六七八九十百\d]+\s*集.*|"
+    r"^\s*(?:#+.*|《.*》.*|说明[:：].*|第\s*[一二三四五六七八九十百\d]+\s*集.*|"
     r"\d+\s*[-–]\s*\d+\s+\S+.*|人物[:：].*|\d+版\s+.*)$"
 )
 # 匹配角色对白行：角色名[（提示）/「OS」]：正文
@@ -91,10 +91,15 @@ def is_post_marker(text: str, markers: list[str]) -> bool:
 
 
 def classify_voice_type(speaker: str, cues: str) -> str:
-    blob = f"{speaker} {cues}".upper()
-    if "OS" in blob or "内心" in blob or "心声" in blob or "独白" in blob:
+    spk_u = speaker.upper()
+    cue_u = cues.upper()
+    if "OS" in spk_u or "OS" in cue_u or "内心" in cue_u or "心声" in cue_u or "独白" in cue_u:
         return "OS"
-    if "VO" in blob or "电话" in blob or "广播" in blob or "画外" in blob or "听筒" in blob:
+    if (
+        "VO" in spk_u or "VO" in cue_u
+        or "广播" in spk_u or "画外" in spk_u
+        or any(k in cue_u for k in ("电话VO", "电话里", "电话那头", "听筒里", "画外", "广播"))
+    ):
         return "VO"
     return "对白"
 
