@@ -1,0 +1,457 @@
+{
+  "version": "1.0.0",
+  "ruleset_id": "short-drama-sb-v1",
+  "project": "短剧分镜编译 · Seedance 2.5 一次成片规则集",
+  "updated_at": "2026-11-27",
+  "params": {
+    "默认风格": "short-drama-real",
+    "画面比例": "9:16",
+    "视频类型": "短漫剧",
+    "台词语言": "en",
+    "电影质感底座": "写实电影胶片质感，9:16竖屏，24fps电影帧率与自然运动模糊；柔和的高光过渡与自然暗部光线衰减，保留立体的明暗阴影层次，暗角不强行提亮；真实皮肤纹理与哑光衣料质感，拒绝蜡像磨皮、塑料反光与过度数码锐化；电影定焦镜头光学浅景深，焦点主次分明；人物为正常人眼、不发光。",
+    "单镜上限": 4,
+    "单镜下限": 1,
+    "单句语音上限": 4.0,
+    "单组上限": 30,
+    "建议单组区间": [20, 30],
+    "目标总时长": [90, 120],
+    "建议分组区间": [5, 7],
+    "单次图片上限": 30,
+    "单次音频上限": 10,
+    "多主体切单人图阈值": 5,
+    "多人定妆合成阈值": 6,
+    "单镜建议同框人数上限": 5,
+    "时长精度": "整数秒",
+    "语速档位": {
+      "en": [1.8, 2.2, 2.5, 3.0],
+      "zh": [2.8, 3.2, 3.6, 4.5]
+    },
+    "标准语速": {
+      "en": 2.2,
+      "zh": 3.2
+    },
+    "停顿秒": 0.5,
+    "生成目标字数": [8, 60],
+    "台词占比下限": 0.3,
+    "台词镜静默余量": 2.0,
+    "组尾收尾气口下限": 0.8,
+    "禁用景别": ["远景", "大远景", "大特写"],
+    "占位词": ["同上", "同前", "同上所述", "如前所述", "见上文", "保持不变", "维持不变", "原样", "照旧"],
+    "强情绪禁词": ["狂热", "极度震惊", "目眦欲裂", "双眼放光", "眼中放光", "瞳孔发光", "怒火喷涌", "欣喜若狂", "痛不欲生"],
+    "回忆禁特效词": ["柔光滤镜", "泛黄滤镜", "黑白滤镜", "复古颗粒特效", "梦幻光晕", "闪白", "叠化", "慢动作特效", "柔焦特效"],
+    "横跨全场禁词": ["全员同框", "全场同框", "所有人同框", "长桌全貌", "整个会议室全景", "整个大厅全貌", "横跨全场"],
+    "后期过滤词": ["黑场", "切黑", "THE END", "全剧终", "本集完"],
+    "固定排除内容": [
+      "换脸",
+      "角色互换",
+      "同款分身双胞胎",
+      "人物位置跳变",
+      "A执行B的动作",
+      "错误人物开口",
+      "画外音角色入画",
+      "多人同时说话",
+      "重复台词",
+      "漏词",
+      "口型错位",
+      "穿模",
+      "比例失调",
+      "手指畸形",
+      "五官扭曲",
+      "眼睛非自然发光",
+      "全屏悬浮UI弹窗",
+      "对白字幕",
+      "无关文字",
+      "水印",
+      "logo"
+    ],
+    "视觉配方库": [
+      "权力压制",
+      "秩序破局",
+      "被困框架",
+      "孤立留白",
+      "亲密暧昧",
+      "揭秘反转",
+      "窥视遮挡",
+      "冲突爆发",
+      "结盟群像",
+      "日常推进"
+    ]
+  },
+  "profiles": {
+    "short-drama-real": {
+      "label": "9:16 竖屏 · 真人写实电影质感（默认）",
+      "overrides": {}
+    },
+    "short-drama-anime": {
+      "label": "9:16 竖屏 · 电影感动漫·漫剧",
+      "overrides": {
+        "电影质感底座": "高品质剧场版二维动画电影质感，9:16竖屏，24fps电影帧率；细腻手绘线条与电影级明暗光影层次，柔和高光与沉稳暗部过渡，拒绝廉价3D塑料发光与过度荧光饱和；电影定焦景深层次，前中后景虚实分明；人物眼神清澈自然、不异常发光。"
+      }
+    },
+    "landscape-film": {
+      "label": "16:9 横屏 · 影视短片·广告",
+      "overrides": {
+        "画面比例": "16:9",
+        "视频类型": "影视短片",
+        "禁用景别": [],
+        "目标总时长": [30, 180],
+        "电影质感底座": "写实电影胶片质感，16:9横屏宽银幕构图，24fps电影帧率与自然运动模糊；柔和的高光过渡与自然暗部光线衰减，保留立体阴影层次；真实皮肤纹理与哑光材质质感，拒绝蜡像磨皮与数码塑料感；电影定焦镜头光学浅景深；人物为正常人眼、不发光。"
+      }
+    }
+  },
+  "rules": [
+    {
+      "id": "DOC-001",
+      "layer": "M",
+      "scope": "doc",
+      "check": "min_count",
+      "params": { "path": "groups", "min": 1 },
+      "desc": "分镜文档必须至少包含 1 个组"
+    },
+    {
+      "id": "DOC-002",
+      "layer": "M",
+      "scope": "doc",
+      "check": "range",
+      "params": {
+        "field": "total_seconds",
+        "min": { "$ref": "目标总时长", "index": 0 },
+        "max": { "$ref": "目标总时长", "index": 1 },
+        "severity": "soft"
+      },
+      "desc": "常规整集时长建议 90–120 秒；超出只软提示并展示物理时长下限"
+    },
+    {
+      "id": "GRP-001",
+      "layer": "M",
+      "scope": "group",
+      "check": "min_count",
+      "params": { "path": "groups.*.shots", "min": 2 },
+      "desc": "每组至少包含 2 个镜头"
+    },
+    {
+      "id": "GRP-002",
+      "layer": "M",
+      "scope": "group",
+      "check": "max_value",
+      "params": { "field": "group_seconds", "max": { "$ref": "单组上限" } },
+      "desc": "单组时长不超过 30 秒（Seedance 2.5 单次上限）"
+    },
+    {
+      "id": "GRP-005",
+      "layer": "M",
+      "scope": "group",
+      "check": "goal_range",
+      "params": {
+        "min": { "$ref": "生成目标字数", "index": 0 },
+        "max": { "$ref": "生成目标字数", "index": 1 }
+      },
+      "desc": "每组必须填写一句可见【生成目标】（8–60 字，交代本组核心动作与情绪走向）"
+    },
+    {
+      "id": "GRP-007",
+      "layer": "M",
+      "scope": "group",
+      "check": "axis_lock",
+      "params": {},
+      "desc": "每组必须声明固定观察机位与轴线侧，全组严禁越轴换边"
+    },
+    {
+      "id": "GRP-008",
+      "layer": "M",
+      "scope": "group",
+      "check": "scene_groups",
+      "params": {},
+      "desc": "非回忆组必须声明所属实景 scene（已在 assets.场景 登记）；回忆组标记 is_flashback=true"
+    },
+    {
+      "id": "GRP-009",
+      "layer": "M",
+      "scope": "doc",
+      "check": "group_count_soft",
+      "params": {
+        "min": { "$ref": "建议分组区间", "index": 0 },
+        "max": { "$ref": "建议分组区间", "index": 1 }
+      },
+      "desc": "常规整集建议 5–7 组（单组 20–30 秒），软提示不阻断"
+    },
+    {
+      "id": "SHT-001",
+      "layer": "M",
+      "scope": "shot",
+      "check": "non_empty",
+      "params": { "path": "groups.*.shots.*.action", "min_chars": 8 },
+      "desc": "每个镜头的可见动作与画面描述至少 8 个字符"
+    },
+    {
+      "id": "SHT-003",
+      "layer": "M",
+      "scope": "shot",
+      "check": "shot_duration_range",
+      "params": {
+        "min": { "$ref": "单镜下限" },
+        "max": { "$ref": "单镜上限" }
+      },
+      "desc": "单镜时长必须在 1–4 秒之间"
+    },
+    {
+      "id": "SHT-005",
+      "layer": "M",
+      "scope": "group",
+      "check": "shot_timeline",
+      "params": { "tolerance": 0.01 },
+      "desc": "组内时间轴从 0 秒起连续衔接，无空洞、无重叠"
+    },
+    {
+      "id": "SHT-007",
+      "layer": "M",
+      "scope": "shot",
+      "check": "shot_camera_fields",
+      "params": {},
+      "desc": "每个镜头必须明确填写景别（scale）与机位角度（angle）"
+    },
+    {
+      "id": "SHT-008",
+      "layer": "M",
+      "scope": "shot",
+      "check": "forbidden_word",
+      "params": { "words": { "$ref": "占位词" }, "exact_clause": true },
+      "desc": "严禁使用「同上/同前/保持不变」等整句占位词"
+    },
+    {
+      "id": "SHT-010",
+      "layer": "M",
+      "scope": "doc",
+      "check": "integer_seconds",
+      "params": { "precision": { "$ref": "时长精度" } },
+      "desc": "所有时间轴时长（镜头 start/end/seconds、组时长、总时长）必须为整数秒"
+    },
+    {
+      "id": "STA-001",
+      "layer": "M",
+      "scope": "group",
+      "check": "state_continuity",
+      "params": {},
+      "desc": "每组首尾空间状态完备（由在场人物站位表自动合成点位/朝向/姿态 + 持物状态，禁填同上）"
+    },
+    {
+      "id": "VOI-001",
+      "layer": "M",
+      "scope": "shot",
+      "check": "voice_limit",
+      "params": { "max": { "$ref": "单句语音上限" } },
+      "desc": "单镜台词语音时长不超过 4.0 秒且不超过该镜镜长（4 秒内完整句不硬拆半句）"
+    },
+    {
+      "id": "VOI-002",
+      "layer": "M",
+      "scope": "shot",
+      "check": "quote_anchor",
+      "params": {},
+      "desc": "每句台词必须绑定合法的 source_id 回指原文 source_items"
+    },
+    {
+      "id": "PACING-001",
+      "layer": "M",
+      "scope": "doc",
+      "check": "dialogue_ratio",
+      "params": { "min": { "$ref": "台词占比下限" }, "severity": "soft" },
+      "desc": "整集台词时长占全片建议不低于 30%（软提示，不逼删无台词动作镜）"
+    },
+    {
+      "id": "PACING-002",
+      "layer": "M",
+      "scope": "shot",
+      "check": "dialogue_padding",
+      "params": { "max_pad": { "$ref": "台词镜静默余量" }, "severity": "soft" },
+      "desc": "台词镜头静默余量建议不超过 2 秒（软提示，保留合理情绪气口）"
+    },
+    {
+      "id": "REQ-601",
+      "layer": "M",
+      "scope": "shot",
+      "check": "forbidden_shot_scale",
+      "params": { "words": { "$ref": "禁用景别" } },
+      "desc": "竖屏模式下不使用远景、大远景、大特写"
+    },
+    {
+      "id": "H2-MOUTH",
+      "layer": "M",
+      "scope": "shot",
+      "check": "os_mouth",
+      "params": {},
+      "desc": "含内心 OS 的镜头必须正向写明双唇闭合/口型静止，严禁写张嘴或仅写否定词"
+    },
+    {
+      "id": "H3-COSTUME",
+      "layer": "M",
+      "scope": "shot",
+      "check": "costume",
+      "params": {},
+      "desc": "未绑定人物图时不得编造服装颜色/材质；已绑定人物图时严禁擅改造型"
+    },
+    {
+      "id": "H4-SCREEN",
+      "layer": "M",
+      "scope": "shot",
+      "check": "screen_action_only",
+      "params": {},
+      "desc": "手机/屏幕入画只写人物看手机或按灭动作（屏幕背对镜头或不出可读文字），严禁全屏悬浮弹窗"
+    },
+    {
+      "id": "MAP-001",
+      "layer": "M",
+      "scope": "doc",
+      "check": "route_refs",
+      "params": {},
+      "desc": "调度图路线的所有路径点必须在 positions 中登记"
+    },
+    {
+      "id": "N-01",
+      "layer": "M",
+      "scope": "doc",
+      "check": "dialogue_full_coverage",
+      "params": {},
+      "desc": "原文台词 100% 完整覆盖，一句不漏，且严禁把同一句 source_id 重复塞进多个镜头"
+    },
+    {
+      "id": "N-02",
+      "layer": "M",
+      "scope": "doc",
+      "check": "action_full_coverage",
+      "params": {},
+      "desc": "原文 △/▷ 关键舞台动作 100% 落到具体镜头（action_refs 全覆盖），禁止压缩组数时偷删动作"
+    },
+    {
+      "id": "N-03",
+      "layer": "M",
+      "scope": "doc",
+      "check": "presence_timeline",
+      "params": {},
+      "desc": "人物在场时间线硬门：角色未入场前或已离场后，严禁出现在该镜/该组在场名单、画面描述与 @图片 清单中"
+    },
+    {
+      "id": "N-04",
+      "layer": "M",
+      "scope": "group",
+      "check": "asset_appearance_order",
+      "params": {},
+      "desc": "本组参考素材（@图片1..N、@音频1..M）严格按本组首次出场/发声顺序编号"
+    },
+    {
+      "id": "N-05",
+      "layer": "M",
+      "scope": "doc",
+      "check": "direct_prompt_clean",
+      "params": { "post_markers": { "$ref": "后期过滤词" } },
+      "desc": "直投提示词零污染：严禁出现内部点位码（如 S1/M2/P4D）、归一化坐标、本地文件路径、黑场/切黑/THE END 等后期词"
+    },
+    {
+      "id": "N-06",
+      "layer": "M",
+      "scope": "shot",
+      "check": "dialogue_format_clean",
+      "params": {},
+      "desc": "台词严格采用『角色台词（情绪）：“...”』格式，按设定单一语言输出（禁混双语译文），台词后不复述拆解"
+    },
+    {
+      "id": "N-07",
+      "layer": "M",
+      "scope": "group",
+      "check": "asset_limits_and_crowd",
+      "params": {
+        "max_images": { "$ref": "单次图片上限" },
+        "max_audios": { "$ref": "单次音频上限" },
+        "single_view_threshold": { "$ref": "多主体切单人图阈值" },
+        "composite_threshold": { "$ref": "多人定妆合成阈值" }
+      },
+      "desc": "单组参考图 ≤30 张、音频 ≤10 段；在场 >5 人须绑干净单人图，≥6 人须绑多人实景定妆基准图"
+    },
+    {
+      "id": "N-08",
+      "layer": "M",
+      "scope": "shot",
+      "check": "vertical_framing_guard",
+      "params": {
+        "forbidden": { "$ref": "横跨全场禁词" },
+        "max_onscreen": { "$ref": "单镜建议同框人数上限" }
+      },
+      "desc": "16:9 横图拍 9:16 竖屏须局部取景（单侧或过肩纵深），禁止写全员同框/长桌全貌等横跨全场构图"
+    },
+    {
+      "id": "N-09",
+      "layer": "M",
+      "scope": "shot",
+      "check": "emotion_restraint",
+      "params": { "forbidden": { "$ref": "强情绪禁词" } },
+      "desc": "禁用诱发眼睛发光的过猛抽象情绪词（如狂热/极度震惊），须写可见生理微动作，直投必带正常人眼不发光"
+    },
+    {
+      "id": "N-10",
+      "layer": "M",
+      "scope": "doc",
+      "check": "speech_rate_and_budget_gate",
+      "params": { "rates": { "$ref": "标准语速" } },
+      "desc": "语速锁死标准档位（英文 2.2 词/秒、中文 3.2 字/秒），禁私改语速；超长剧本未经用户拍板确认前拒绝编译"
+    },
+    {
+      "id": "N-11",
+      "layer": "M",
+      "scope": "group",
+      "check": "flashback_isolation",
+      "params": { "forbidden_fx": { "$ref": "回忆禁特效词" } },
+      "desc": "回忆/闪回片段必须独立成组（不混现实镜）、不绑定实景图、禁用柔光/泛黄/颗粒/闪白等额外特效"
+    },
+    {
+      "id": "N-12",
+      "layer": "M",
+      "scope": "group",
+      "check": "vo_and_single_costume_lock",
+      "params": {},
+      "desc": "电话 VO / 广播等画外音角色只传 @音频 严禁绑人物图；同一角色单组只准绑当场穿的 1 张造型图"
+    },
+    {
+      "id": "N-13",
+      "layer": "M",
+      "scope": "group",
+      "check": "group_tail_breathing",
+      "params": { "min_tail": { "$ref": "组尾收尾气口下限" } },
+      "desc": "每组末尾预留至少约 1 秒闭口眼神/呼吸微动作收尾气口，严禁卡在最后一秒张嘴断句"
+    },
+    {
+      "id": "J-001",
+      "layer": "J",
+      "scope": "doc",
+      "check": "",
+      "desc": "情绪与剧情保真：原剧本冲突张力、亲密/对峙关系完整保留，情绪有起因、推进与落点，未被删弱或改味"
+    },
+    {
+      "id": "J-002",
+      "layer": "J",
+      "scope": "doc",
+      "check": "",
+      "desc": "呼吸感与反应镜头：狠话/信息揭晓处留给听者无声反应微表情，而非每句台词前后机械停顿或平视复读"
+    },
+    {
+      "id": "J-003",
+      "layer": "J",
+      "scope": "doc",
+      "check": "",
+      "desc": "表演生理化不套路：用视线落点、呼吸顿挫、指节松紧等可见细节代替「脸红/握拳/夸张瞪眼」套路词"
+    },
+    {
+      "id": "J-004",
+      "layer": "J",
+      "scope": "doc",
+      "check": "",
+      "desc": "竖屏空间与跨组衔接：对照场景原图/定妆图/调度图，画面左右方位、过肩纵深、进离场与组间首尾动作严丝合缝无瞬移"
+    },
+    {
+      "id": "J-005",
+      "layer": "J",
+      "scope": "doc",
+      "check": "",
+      "desc": "电影质感与导演美学：机位俯仰匹配权力关系、构图有蓄势破局、顺着原图光源塑形明暗层次、无单调平视居中刷屏，且落实当次对话临时要求"
+    }
+  ]
+}

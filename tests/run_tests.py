@@ -1,0 +1,405 @@
+# -*- coding: utf-8 -*-
+"""短剧分镜编译 Skill 全量门禁回归测试集（32 个必拦/必过场景 + 发布防篡改测试）。"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+
+HERE = Path(__file__).resolve().parent
+SKILL_ROOT = HERE.parent
+SB_PY = SKILL_ROOT / "scripts" / "sb.py"
+
+
+def make_baseline_doc(scene_img: str, char_a: str, char_b: str) -> dict:
+    return {
+        "meta": {
+            "剧名": "测试剧",
+            "集数": "第01集",
+            "版本": "v01",
+            "profile": "short-drama-real",
+            "source_path": "素材/剧本/第01集.md",
+            "source_sha256": "a" * 64,
+            "created_at": "2026-11-27T16:45:00+08:00",
+            "compiler_version": "1.0.0",
+            "over_budget_approved": True,
+        },
+        "params": {"台词语言": "en", "画面比例": "9:16"},
+        "cost": {
+            "dialogue_count": 3,
+            "action_count": 2,
+            "voice_total_seconds": 8.64,
+            "physical_floor_seconds": 16,
+            "estimated_min_groups": 1,
+            "requires_user_decision": False,
+        },
+        "visual_design": {
+            "arc": "前段对称冷调压抑 -> 尾段过肩近景推近破局",
+            "motif_prop": "腕表 — 开场摘下置茶几建立掌控感",
+            "scene_lights": "客厅左侧壁炉暖光 + 右后落地窗冷蓝夜色",
+        },
+        "assets": {
+            "人物": {"拉斐尔": char_a, "瑟琳娜": char_b, "瑟琳娜-礼服": char_b + ".alt.png"},
+            "单人切图": {},
+            "音色": {
+                "拉斐尔": {"path": "素材/音色/拉斐尔.wav", "desc": "拉斐尔低沉男中音"},
+                "瑟琳娜": {"path": "素材/音色/瑟琳娜.wav", "desc": "瑟琳娜克制女中音"},
+                "卢卡": {"path": "素材/音色/卢卡.wav", "desc": "卢卡电话画外音"},
+            },
+            "场景": {"客厅": scene_img},
+            "道具": {"腕表": ""},
+            "身高比例": "拉斐尔比瑟琳娜高半头",
+        },
+        "vo_characters": ["卢卡"],
+        "source_items": [
+            {"id": "S01", "speaker": "拉斐尔", "voice_type": "对白", "text": "Three years, and you still ask every day.", "language": "en", "rate": 2.2, "seconds": 3.64},
+            {"id": "S02", "speaker": "瑟琳娜", "voice_type": "OS", "text": "I never had a choice.", "language": "en", "rate": 2.2, "seconds": 2.27},
+            {"id": "S03", "speaker": "卢卡", "voice_type": "VO", "text": "Boss, the invitations arrived.", "language": "en", "rate": 2.2, "seconds": 1.82},
+        ],
+        "source_actions": [
+            {"id": "A01", "line": 10, "text": "拉斐尔抬手摘下腕表放到茶几上"},
+            {"id": "A02", "line": 15, "text": "瑟琳娜停在茶几前低头按灭手机"},
+        ],
+        "positions": {
+            "P1": {"name": "拉斐尔", "scene": "客厅", "anchor": "靠壁炉深色沙发右侧", "x": 0.65, "y": 0.56},
+            "P2": {"name": "瑟琳娜", "scene": "客厅", "anchor": "茶几左前侧", "x": 0.34, "y": 0.60},
+        },
+        "routes": [
+            {"scene": "客厅", "waypoints": ["P2", "P1"], "style": "dashed", "note": "视线对峙轴线"},
+        ],
+        "groups": [
+            {
+                "n": 1,
+                "title": "腕表与夜归",
+                "scene": "客厅",
+                "recipe": "权力压制",
+                "recipe_reason": "建立拉斐尔坐姿控场与瑟琳娜受审感",
+                "goal": "拉斐尔摘下腕表质问晚归的瑟琳娜，电话响起打断对峙，气氛骤然收紧",
+                "camera_lock": "机位固定在客厅入口内侧齐胸高度，始终保持拉斐尔在画面右侧、瑟琳娜在画面左侧，全组不越轴换边",
+                "lighting_base": "左侧壁炉暖光斜切面部，右后方落地窗透入冷蓝夜色",
+                "present": [
+                    {"name": "拉斐尔", "pos": "P1", "screen_side": "画面右侧", "posture": "深坐沙发", "facing": "面朝左", "holding": "左手摘腕表置茶几"},
+                    {"name": "瑟琳娜", "pos": "P2", "screen_side": "画面左侧", "posture": "站立", "facing": "面朝右", "holding": "右手握手机（屏幕朝下）"},
+                ],
+                "shots": [
+                    {
+                        "n": 1,
+                        "seconds": 4,
+                        "scale": "近景",
+                        "angle": "微仰机位",
+                        "lens": "35mm浅景深",
+                        "composition": "前景虚化带过茶几玻璃边缘，拉斐尔占据画面右侧三分之二",
+                        "lighting": "侧上方壁灯暖光勾出拉斐尔半脸伦勃朗三角光，背光侧沉入暗部",
+                        "camera_move": "镜头极缓慢向拉斐尔推近",
+                        "onscreen": ["拉斐尔", "瑟琳娜"],
+                        "action_refs": ["A01"],
+                        "action": "拉斐尔摘下金属腕表轻放在茶几面上，抬眼看向左侧",
+                        "quotes": [{"source_id": "S01", "speaker": "拉斐尔", "emotion": "低沉平稳"}],
+                        "sfx": "金属表扣轻碰茶几玻璃声",
+                    },
+                    {
+                        "n": 2,
+                        "seconds": 4,
+                        "scale": "特写",
+                        "angle": "微俯机位",
+                        "lens": "50mm浅景深",
+                        "composition": "过拉斐尔深色肩头虚化前景拍向左侧瑟琳娜",
+                        "lighting": "落地窗冷蓝侧光落在眼周，暗角自然衰减",
+                        "camera_move": "固定机位",
+                        "onscreen": ["瑟琳娜", "拉斐尔"],
+                        "action_refs": ["A02"],
+                        "action": "瑟琳娜拇指按灭手机屏幕，屏幕朝下背对镜头不可见，双唇闭合口型静止，眼睫微垂",
+                        "quotes": [{"source_id": "S02", "speaker": "瑟琳娜", "voice_type": "OS", "emotion": "平静压抑"}],
+                    },
+                    {
+                        "n": 3,
+                        "seconds": 4,
+                        "scale": "中近景",
+                        "angle": "齐肩平视",
+                        "lens": "50mm",
+                        "composition": "纵深双人构图，茶几手机贴桌面边缘",
+                        "lighting": "壁炉暖光与冷色窗光冷暖对峙",
+                        "camera_move": "固定机位",
+                        "onscreen": ["拉斐尔", "瑟琳娜"],
+                        "action": "拉斐尔拿起手机贴近耳侧倾听，屏幕背对镜头不入画；末段两人双唇紧闭对视，瑟琳娜指节缓慢收紧衣角，呼吸微顿",
+                        "quotes": [{"source_id": "S03", "speaker": "卢卡", "voice_type": "VO", "emotion": "平稳事务腔"}],
+                        "sfx": "电话听筒微弱人声质感",
+                    },
+                ],
+            }
+        ],
+        "notes": {"user_requirements": []},
+    }
+
+
+def run_sb(args_list: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SB_PY)] + args_list,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+
+
+def extract_hard_codes(proc: subprocess.CompletedProcess) -> set[str]:
+    txt = (proc.stderr or proc.stdout or "").strip()
+    idx = txt.find("{")
+    if idx < 0:
+        return set()
+    try:
+        data = json.loads(txt[idx:])
+    except ValueError:
+        return set()
+    return {item.get("code") for item in (data.get("hard") or []) if item.get("code")}
+
+
+def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
+    cases = []
+
+    def add(name: str, expected_code: str | None, fn):
+        cases.append((name, fn, expected_code))
+
+    # 0. 基线好样本（验证 3.8s <= 4.0s 单句不拆镜直接通过！）
+    add("good_baseline_3_8s_voice", None, lambda d: None)
+
+    # 1. 基础结构与时长门禁
+    add("bad_empty_doc", "doc_empty", lambda d: d.update({"groups": []}))
+    add("bad_one_shot_group", "group_too_few_shots", lambda d: d["groups"][0].update({"shots": d["groups"][0]["shots"][:1]}))
+    add("bad_shot_over_4s", "shot_too_long", lambda d: d["groups"][0]["shots"][0].update({"seconds": 5}))
+    add("bad_float_seconds", "non_integer_seconds", lambda d: d["groups"][0]["shots"][0].update({"seconds": 3.5}))
+    add("bad_group_over_30s", "group_too_long", lambda d: d["groups"][0].update({
+        "shots": [copy.deepcopy(d["groups"][0]["shots"][1]) | {"quotes": [], "action_refs": []} for _ in range(7)] + d["groups"][0]["shots"]
+    }))
+    add("bad_voice_over_4s", "voice_overflow", lambda d: (
+        d["source_items"][0].update({"text": "Three years have already passed and yet you still ask me this exact question.", "seconds": 6.3}),
+        d["groups"][0]["shots"][0]["quotes"][0].update({"text": "Three years have already passed and yet you still ask me this exact question."}),
+    ))
+    add("bad_missing_camera_angle", "camera_fields_missing", lambda d: d["groups"][0]["shots"][0].update({"angle": ""}))
+    add("bad_placeholder_same", "station_placeholder", lambda d: d["groups"][0]["shots"][1].update({"action": "同上"}))
+    add("bad_wide_shot_9_16", "forbidden_shot_scale", lambda d: d["groups"][0]["shots"][0].update({"scale": "大远景"}))
+    add("bad_os_mouth_open", "os_mouth_unlocked", lambda d: d["groups"][0]["shots"][1].update({"action": "瑟琳娜嘴唇微张低声说话"}))
+    add("bad_costume_invented", "costume_invented", lambda d: (
+        d["assets"]["人物"].update({"拉斐尔": ""}),
+        d["groups"][0]["shots"][0].update({"action": "拉斐尔穿着酒红色丝绒西装摘下腕表放在茶几"}),
+    ))
+    add("bad_screen_popup", "screen_popup_forbidden", lambda d: d["groups"][0]["shots"][1].update({"action": "画面出现全屏弹窗清晰显示短信文字"}))
+    add("bad_route_unknown_pos", "route_bad_ref", lambda d: d["routes"][0].update({"waypoints": ["P99", "P1"]}))
+
+    # 2. 新增 13 条 Seedance 2.5 与实战盲点门禁
+    add("bad_N01_dialogue_missing", "dialogue_missing", lambda d: d["groups"][0]["shots"][1].update({"quotes": []}))
+    add("bad_N01_dialogue_duplicated", "dialogue_duplicated", lambda d: d["groups"][0]["shots"][1].update({
+        "action": "瑟琳娜双唇闭合站立不动看着对方",
+        "quotes": [{"source_id": "S01", "speaker": "拉斐尔", "emotion": "低沉"}],
+    }))
+    add("bad_N02_action_missing", "action_missing", lambda d: d["groups"][0]["shots"][0].update({"action_refs": []}))
+    add("bad_N03_character_before_entry", "character_before_entry", lambda d: d["groups"][0]["present"][1].update({"enter_shot": 2}))
+    add("bad_N04_image_order_wrong", "image_order_mismatch", lambda d: d["groups"][0].update({
+        "_manual_refs": True,
+        "image_refs": [
+            {"tag": "@图片1", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "瑟琳娜"},
+            {"tag": "@图片2", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "拉斐尔"},
+        ],
+        "audio_refs": [
+            {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
+            {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+            {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+        ],
+    }))
+    add("bad_N05_internal_coord_leak", "direct_prompt_polluted", lambda d: d["groups"][0]["shots"][0].update({
+        "action": "拉斐尔坐在坐标(0.65,0.56)摘下腕表放到茶几",
+    }))
+    add("bad_N05_post_blackout_leak", "post_marker_leaked", lambda d: d["groups"][0]["shots"][2].update({
+        "action": "两人双唇紧闭对视一秒后画面切黑进入THE END",
+    }))
+    add("bad_N06_bilingual_mixed_quote", "bilingual_mixed_quote", lambda d: d["groups"][0]["shots"][0]["quotes"][0].update({
+        "text": "几点了？ What time is it?",
+    }))
+    add("bad_N06_quote_repeated_in_action", "quote_in_action_prose", lambda d: d["groups"][0]["shots"][0].update({
+        "action": "拉斐尔摘表说“Three years”随后抬眼",
+    }))
+    add("bad_N07_crowd_no_composite_or_single", "crowd_needs_composite_scene", lambda d: (
+        d["assets"]["人物"].update({f"长老{i}": "x.png" for i in range(1, 6)}),
+        d["groups"][0]["present"].extend([
+            {"name": f"长老{i}", "screen_side": "画面左侧", "posture": "坐", "facing": "朝右"} for i in range(1, 5)
+        ]),
+    ))
+    add("bad_N08_horizontal_wide_in_9_16", "horizontal_wide_in_vertical", lambda d: d["groups"][0]["shots"][0].update({
+        "composition": "整个会议室全景，全员同框坐在长桌两端",
+    }))
+    add("bad_N09_eye_glow_emotion", "extreme_emotion_eye_glow", lambda d: d["groups"][0]["shots"][0]["quotes"][0].update({
+        "emotion": "极度震惊且狂热",
+    }))
+    add("bad_N10_speech_rate_tampered", "speech_rate_tampered", lambda d: d["source_items"][0].update({"rate": 4.6}))
+    add("bad_N10_over_budget_unapproved", "over_budget_unapproved", lambda d: (
+        d["cost"].update({"requires_user_decision": True}),
+        d["meta"].update({"over_budget_approved": False}),
+    ))
+    add("bad_N11_flashback_with_scene_and_fx", "flashback_bound_scene", lambda d: d["groups"][0].update({"is_flashback": True}))
+    add("bad_N12_vo_has_character_image", "vo_has_image_ref", lambda d: d["groups"][0].update({
+        "_manual_refs": True,
+        "image_refs": [
+            {"tag": "@图片1", "kind": "character", "name": "卢卡", "asset_key": "卢卡", "base_character": "卢卡", "path": "luca.png", "desc": "卢卡"},
+        ],
+        "audio_refs": [
+            {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
+            {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+            {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+        ],
+    }))
+    add("bad_N12_duplicate_costume_twin", "duplicate_character_costume", lambda d: d["groups"][0].update({
+        "_manual_refs": True,
+        "image_refs": [
+            {"tag": "@图片1", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "a"},
+            {"tag": "@图片2", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "b"},
+            {"tag": "@图片3", "kind": "character", "name": "瑟琳娜-礼服", "asset_key": "瑟琳娜-礼服", "base_character": "瑟琳娜", "path": "b_dress.png", "desc": "b2"},
+        ],
+        "audio_refs": [
+            {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
+            {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+            {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+        ],
+    }))
+    add("bad_N13_tail_clipped_speaking", "group_tail_clipped", lambda d: d["groups"][0]["shots"][2].update({"seconds": 2}))
+    add("bad_invented_motif_prop", "motif_prop_invented", lambda d: d["visual_design"].update({"motif_prop": "黄金怀表 — 凭空编造"}))
+
+    return cases
+
+
+def main() -> int:
+    from PIL import Image
+
+    tmp_root = Path(tempfile.mkdtemp(prefix="sb-skill-tests-"))
+    try:
+        # 准备微型测试图片资产
+        scene_p = tmp_root / "scene.png"
+        char_a = tmp_root / "char_a.png"
+        char_b = tmp_root / "char_b.png"
+        Image.new("RGB", (640, 360), (40, 45, 55)).save(scene_p)
+        Image.new("RGB", (400, 600), (80, 70, 70)).save(char_a)
+        Image.new("RGB", (400, 600), (70, 80, 90)).save(char_b)
+
+        base = make_baseline_doc(str(scene_p), str(char_a), str(char_b))
+        cases = build_mutations(base)
+
+        results = []
+        for name, mut_fn, expected_code in cases:
+            doc = copy.deepcopy(base)
+            mut_fn(doc)
+            wdir = tmp_root / name
+            wdir.mkdir(parents=True, exist_ok=True)
+            (wdir / "分镜.sb.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            proc = run_sb(["build", "--dir", str(wdir)])
+            codes = extract_hard_codes(proc)
+            if expected_code is None:
+                ok = (proc.returncode == 0) and (wdir / ".build_staging" / "直投" / "第1组.txt").is_file()
+            else:
+                ok = (proc.returncode == 1) and (expected_code in codes) and not (wdir / ".build_staging").exists()
+            results.append({
+                "case": name,
+                "expected": expected_code or "PASS",
+                "exit": proc.returncode,
+                "hit_codes": sorted(codes),
+                "ok": ok,
+            })
+
+        # 额外端到端测试：publish 审片防伪锁 + 局部返修保护锁
+        good_dir = tmp_root / "good_baseline_3_8s_voice"
+        out_dir = tmp_root / "published_v01"
+
+        # 1) 无审片记录直接 publish -> 必须 exit 6 且不生成产出目录
+        p_no_audit = run_sb(["publish", "--dir", str(good_dir), "--out", str(out_dir)])
+        results.append({
+            "case": "publish_blocks_without_audit",
+            "expected": "EXIT_6",
+            "exit": p_no_audit.returncode,
+            "ok": p_no_audit.returncode == 6 and not out_dir.exists(),
+        })
+
+        # 2) 写入合法审片记录 -> publish 必须 exit 0 且生成完整直投产物
+        manifest = json.loads((good_dir / ".build_staging" / "build_manifest.json").read_text(encoding="utf-8"))
+        valid_audit = {
+            "verdict": "PASS",
+            "mode": "subagent",
+            "round": 1,
+            "sb_sha256": manifest["sb_sha256"],
+            "reviewed_at": "2026-11-27T16:50:00+08:00",
+            "summary": "全部8项核验通过。",
+            "checks": [
+                {"id": cid, "status": "PASS", "evidence": f"核对第1组镜1-3细节均符合 {cid} 标准。"}
+                for cid in ("J-001", "J-002", "J-003", "J-004", "J-005", "A-001", "A-002", "A-003")
+            ],
+            "blocking_issues": [],
+        }
+        (good_dir / "审片记录.json").write_text(json.dumps(valid_audit, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_ok_pub = run_sb(["publish", "--dir", str(good_dir), "--out", str(out_dir)])
+        results.append({
+            "case": "publish_succeeds_with_matching_audit",
+            "expected": "EXIT_0",
+            "exit": p_ok_pub.returncode,
+            "ok": (
+                p_ok_pub.returncode == 0
+                and (out_dir / "直投" / "第1组.txt").is_file()
+                and (out_dir / "直投" / "上传清单.txt").is_file()
+                and (out_dir / "审阅稿.md").is_file()
+                and (out_dir / "审片记录.md").is_file()
+                and (out_dir / "调度图" / "客厅.png").is_file()
+            ),
+        })
+
+        # 3) 审片后偷偷改动 1 个字 -> publish 必须因 SHA-256 失配 exit 6 拦截
+        tampered = json.loads((good_dir / "分镜.sb.json").read_text(encoding="utf-8"))
+        tampered["groups"][0]["goal"] += "。"
+        (good_dir / "分镜.sb.json").write_text(json.dumps(tampered, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_tamper = run_sb(["publish", "--dir", str(good_dir), "--out", str(tmp_root / "pub_tampered")])
+        results.append({
+            "case": "publish_blocks_post_audit_tamper",
+            "expected": "EXIT_6",
+            "exit": p_tamper.returncode,
+            "ok": p_tamper.returncode == 6 and not (tmp_root / "pub_tampered").exists(),
+        })
+
+        # 4) 局部返修保护锁测试：锁定第1组不动而只许改第2组时，改第1组必须 exit 1
+        lock_base = tmp_root / "lock_base"
+        lock_edit = tmp_root / "lock_edit"
+        lock_base.mkdir()
+        lock_edit.mkdir()
+        d2 = copy.deepcopy(base)
+        g2 = copy.deepcopy(d2["groups"][0])
+        g2["n"] = 2
+        d2["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay right here.", "language": "en", "rate": 2.2, "seconds": 1.36})
+        g2["shots"][0]["quotes"] = [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "克制"}]
+        g2["shots"][1]["quotes"] = []
+        g2["shots"][2]["quotes"] = []
+        d2["groups"].append(g2)
+        (lock_base / "分镜.sb.json").write_text(json.dumps(d2, ensure_ascii=False, indent=2), encoding="utf-8")
+        d2_mod = copy.deepcopy(d2)
+        d2_mod["groups"][0]["goal"] = "偷偷改动了受保护的第1组生成目标文字内容"
+        (lock_edit / "分镜.sb.json").write_text(json.dumps(d2_mod, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_lock = run_sb(["build", "--dir", str(lock_edit), "--lock-from", str(lock_base), "--editable-groups", "2"])
+        results.append({
+            "case": "partial_revision_lock_blocks_untouched_group",
+            "expected": "partial_lock_violated",
+            "exit": p_lock.returncode,
+            "ok": p_lock.returncode == 1 and "partial_lock_violated" in extract_hard_codes(p_lock),
+        })
+
+        failed = [r for r in results if not r["ok"]]
+        print(json.dumps({
+            "total": len(results),
+            "passed": len(results) - len(failed),
+            "failed": len(failed),
+            "failed_details": failed,
+        }, ensure_ascii=False, indent=2))
+        return 0 if not failed else 1
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

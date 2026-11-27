@@ -1,0 +1,832 @@
+# -*- coding: utf-8 -*-
+"""门禁校验器：执行全部 37 条 M 层硬门与美学软提示，未知 check 名一律 fail-closed 报错。"""
+from __future__ import annotations
+
+import re
+
+import core_renderer
+import core_voice
+
+
+class Findings:
+    def __init__(self) -> None:
+        self.hard: list[dict] = []
+        self.soft: list[dict] = []
+
+    def add_hard(self, code: str, message: str, rule_id: str = "", where: str = "") -> None:
+        self.hard.append({"code": code, "rule": rule_id, "where": where, "message": message})
+
+    def add_soft(self, code: str, message: str, rule_id: str = "", where: str = "") -> None:
+        self.soft.append({"code": code, "rule": rule_id, "where": where, "message": message})
+
+
+PLACEHOLDER_RE = re.compile(r"^\s*(?:同上|同前|同上所述|如前所述|见上文|保持不变|维持不变|原样|照旧)[。；，,．.\s]*$")
+OS_MARK_RE = re.compile(r"(?<![A-Za-z])OS(?![A-Za-z])|内心OS|心声|内心独白")
+MOUTH_CLOSED_RE = re.compile(r"闭合|紧闭|闭嘴|抿紧|嘴部静止|口型不动|唇形不动|双唇合拢")
+MOUTH_NEG_RE = re.compile(r"(?:不|无|未|禁止|不要)[^，。；]{0,6}(?:做)?(?:口型|嘴部动作)|不对口型")
+MOUTH_OPEN_RE = re.compile(r"张开|微张|半张|开合|念词|低声说|喃喃|耳语|开口说|口型同步")
+
+SCREEN_BAD_POPUP_RE = re.compile(r"悬浮弹窗|全屏弹窗|悬浮UI|画面弹出字幕|屏幕显示[:：]|屏幕特写可读|清晰显示短信")
+SCREEN_MENTION_RE = re.compile(r"手机|屏幕|锁屏|通讯录|消息界面")
+SCREEN_SAFE_RE = re.compile(
+    r"背对镜头|屏幕朝下|不入画|不可见|不显示|按灭|扣在|微光映在|光压在|低头看手机|看了一眼手机|握着手机|攥着手机"
+)
+
+WEAR_COLOR_RE = re.compile(
+    r"(?:酒红|藏青|香槟|卡其|红|蓝|绿|黄|紫|灰|棕|黑|白|粉|橙|青|金|银|米|驼)(?:色)?"
+    r"[^，。；\s]{0,5}?(?:西装|外套|衬衫|裙|裤|大衣|领带|夹克|马甲|睡衣|毛衣|风衣|制服|长裙|短裙|礼裙|鞋)"
+)
+WEAR_QUALIFY_RE = re.compile(r"沿用|参照|依据|人物图|设定图|定妆|按图|原图")
+LIGHT_CTX_RE = re.compile(r"色温|灯光|光源|窗光|主光|日光|壁灯|吊灯|暖光|冷光")
+
+INTERNAL_LEAK_RE = re.compile(
+    r"(?<![A-Za-z0-9@])(?:[A-Z]{1,2}\d{1,2}[A-Z]?)(?![A-Za-z0-9秒])"
+    r"|\(\s*0\.\d+\s*,\s*0\.\d+\s*\)"
+    r"|[A-Za-z]:\\[^\s]+"
+    r"|素材/[^\s）)]+"
+)
+ALLOWED_SHORT_CODES = {"3D", "2D", "4K", "B1", "B2", "F1"}
+
+DIALOGUE_LINE_RE = re.compile(r"(?:台词|画外音)（[^）]{1,30}）：“([^”]+)”")
+
+
+def fmt_num(x) -> str:
+    if isinstance(x, float):
+        return ("%.2f" % x).rstrip("0").rstrip(".")
+    return str(x)
+
+
+def unit_label(unit) -> str:
+    if not unit:
+        return "DOC"
+    if unit.get("shot") is not None:
+        return f"G{unit['group'].get('n')}S{unit['shot'].get('n')}"
+    if unit.get("group") is not None:
+        return f"G{unit['group'].get('n')}"
+    return "DOC"
+
+
+def total_seconds(doc: dict) -> float:
+    return sum(float(g.get("seconds", 0)) for g in (doc.get("groups") or []))
+
+
+def _walk(doc, path: str):
+    cur = [("", doc)]
+    for part in path.split("."):
+        nxt = []
+        for lbl, node in cur:
+            if part == "*":
+                if isinstance(node, list):
+                    for i, item in enumerate(node):
+                        nxt.append((f"{lbl}[{i}]", item))
+                elif isinstance(node, dict):
+                    for k, item in node.items():
+                        nxt.append((f"{lbl}.{k}", item))
+                else:
+                    nxt.append((f"{lbl}.*", None))
+            else:
+                if isinstance(node, dict) and part in node:
+                    nxt.append((f"{lbl}.{part}" if lbl else part, node[part]))
+                else:
+                    nxt.append((f"{lbl}.{part}" if lbl else part, None))
+        cur = nxt
+    return cur
+
+
+# ---------------- 37 M-Layer Checkers ----------------
+
+def check_min_count(rule, params, doc, unit, find: Findings):
+    if params["path"] == "groups":
+        groups = doc.get("groups")
+        if not isinstance(groups, list) or len(groups) < params["min"]:
+            find.add_hard("doc_empty", "分镜文档至少须包含 1 个组", rule["id"], "DOC")
+        return
+    group = unit["group"]
+    shots = group.get("shots")
+    if not isinstance(shots, list) or len(shots) < params["min"]:
+        find.add_hard("group_too_few_shots", f"{unit_label(unit)} 镜头数不足 {params['min']} 个", rule["id"], unit_label(unit))
+
+
+def check_range(rule, params, doc, unit, find: Findings):
+    val = total_seconds(doc) if params["field"] == "total_seconds" else doc.get(params["field"], 0)
+    lo, hi = float(params["min"]), float(params["max"])
+    if val < lo or val > hi:
+        floor = (doc.get("cost") or {}).get("physical_floor_seconds")
+        hint = f"（剧本物理时长下界约 {floor} 秒）" if floor else ""
+        msg = f"总时长 {fmt_num(val)} 秒不在常规建议区间 {fmt_num(lo)}–{fmt_num(hi)} 秒内{hint}"
+        if params.get("severity") == "soft":
+            find.add_soft("total_out_of_range", msg, rule["id"], "DOC")
+        else:
+            find.add_hard("total_out_of_range", msg, rule["id"], "DOC")
+
+
+def check_max_value(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    val = float((unit.get("group") or {}).get("seconds", 0))
+    if val > float(params["max"]) + 1e-9:
+        find.add_hard("group_too_long", f"{where} 组时长 {fmt_num(val)} 秒超过 Seedance 单次上限 {fmt_num(params['max'])} 秒", rule["id"], where)
+
+
+def check_goal_range(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    goal = str(unit["group"].get("goal") or "").strip()
+    if not goal:
+        find.add_hard("goal_missing", f"{where} 缺少【生成目标】（goal）", rule["id"], where)
+        return
+    clean_len = len(re.sub(r"[\s，。、；：,.;:！？!?（）()\[\]【】\"'“”‘’]", "", goal))
+    if clean_len < int(params["min"]) or clean_len > int(params["max"]):
+        find.add_hard("goal_length_invalid", f"{where}【生成目标】有效字数 {clean_len}，须在 {params['min']}–{params['max']} 字之间", rule["id"], where)
+
+
+def check_axis_lock(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    cam = str(group.get("camera_lock") or "").strip()
+    if len(cam) < 6:
+        find.add_hard("axis_lock_missing", f"{where} 未声明固定观察机位与轴线侧（camera_lock）", rule["id"], where)
+        return
+    if any(bad in cam for bad in ("自由越轴", "正反打跨轴", "两侧对切换边")):
+        find.add_hard("axis_crossed", f"{where} camera_lock 含有越轴换边表述，违反组内轴线锁", rule["id"], where)
+
+
+def check_scene_groups(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    scene = str(group.get("scene") or "").strip()
+    if not scene:
+        find.add_hard("scene_missing", f"{where} 非回忆组必须声明所属实景 scene", rule["id"], where)
+        return
+    scenes = ((doc.get("assets") or {}).get("场景") or {})
+    if scenes and scene not in scenes:
+        find.add_hard("scene_unregistered", f"{where} 引用了未在 assets.场景 登记的场景「{scene}」", rule["id"], where)
+
+
+def check_group_count_soft(rule, params, doc, unit, find: Findings):
+    cnt = len(doc.get("groups") or [])
+    lo, hi = int(params["min"]), int(params["max"])
+    if cnt < lo or cnt > hi:
+        find.add_soft("group_count_notice", f"当前共 {cnt} 组（常规建议 {lo}–{hi} 组）", rule["id"], "DOC")
+
+
+def check_non_empty(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    act = str(unit["shot"].get("action") or "").strip()
+    min_c = int(params.get("min_chars", 8))
+    if len(act) < min_c:
+        find.add_hard("shot_text_empty", f"{where} 镜头可见动作描述不足 {min_c} 个字符", rule["id"], where)
+
+
+def check_shot_duration_range(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    sec = unit["shot"].get("seconds")
+    if not isinstance(sec, (int, float)) or isinstance(sec, bool):
+        find.add_hard("field_missing", f"{where} 缺少镜头时长 seconds", rule["id"], where)
+        return
+    if float(sec) < float(params["min"]) - 1e-9:
+        find.add_hard("shot_too_short", f"{where} 镜长 {fmt_num(sec)} 秒低于下限 {params['min']} 秒", rule["id"], where)
+    if float(sec) > float(params["max"]) + 1e-9:
+        find.add_hard("shot_too_long", f"{where} 镜长 {fmt_num(sec)} 秒超过上限 {params['max']} 秒", rule["id"], where)
+
+
+def check_shot_timeline(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    tol = float(params.get("tolerance", 0.01))
+    shots = unit["group"].get("shots") or []
+    if not shots:
+        return
+    if abs(float(shots[0].get("start", -99)) - 0.0) > tol:
+        find.add_hard("shot_timeline_broken", f"{where} 首镜必须从 0 秒起算", rule["id"], where)
+    for s in shots:
+        if abs(float(s.get("seconds", 0)) - (float(s.get("end", 0)) - float(s.get("start", 0)))) > tol:
+            find.add_hard("shot_seconds_mismatch", f"{where}S{s.get('n')} seconds 与 end-start 不一致", rule["id"], f"{where}S{s.get('n')}")
+    for prev, nxt in zip(shots, shots[1:]):
+        if abs(float(nxt.get("start", 0)) - float(prev.get("end", 0))) > tol:
+            find.add_hard("shot_timeline_broken", f"{where} 镜{prev.get('n')} 与镜{nxt.get('n')} 时间轴断档或重叠", rule["id"], where)
+
+
+def check_shot_camera_fields(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    shot = unit["shot"]
+    if not str(shot.get("scale") or "").strip() or not str(shot.get("angle") or "").strip():
+        find.add_hard("camera_fields_missing", f"{where} 必须同时写明景别（scale）与机位角度（angle）", rule["id"], where)
+
+
+def check_forbidden_word(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    words = params.get("words") or []
+    shot = unit["shot"]
+    blob = "；".join(str(shot.get(k) or "") for k in ("action", "composition", "lighting", "camera_move"))
+    if params.get("exact_clause"):
+        for clause in re.split(r"[。；\n]", blob):
+            piece = clause.strip().rstrip("，,、 ")
+            if piece and piece in words:
+                find.add_hard("station_placeholder", f"{where} 出现占位敷衍词「{piece}」", rule["id"], where)
+        if PLACEHOLDER_RE.match(str(shot.get("action") or "")):
+            find.add_hard("station_placeholder", f"{where} 动作栏仅填占位词", rule["id"], where)
+
+
+def check_integer_seconds(rule, params, doc, unit, find: Findings):
+    def is_non_int(v) -> bool:
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return False
+        return abs(float(v) - round(float(v))) > 1e-9
+
+    for g in doc.get("groups") or []:
+        gl = f"G{g.get('n')}"
+        if is_non_int(g.get("seconds")):
+            find.add_hard("non_integer_seconds", f"{gl} 组时长 {g.get('seconds')} 不是整数秒", rule["id"], gl)
+        for s in g.get("shots") or []:
+            sl = f"{gl}S{s.get('n')}"
+            for k in ("start", "end", "seconds"):
+                if is_non_int(s.get(k)):
+                    find.add_hard("non_integer_seconds", f"{sl} {k}={s.get(k)} 不是整数秒", rule["id"], sl)
+
+
+def check_state_continuity(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    g = unit["group"]
+    for k in ("start_state", "end_state"):
+        v = str(g.get(k) or "").strip()
+        if not v or PLACEHOLDER_RE.match(v):
+            find.add_hard("snapshot_missing", f"{where} {k} 缺失或使用了同上占位", rule["id"], where)
+
+
+def check_voice_limit(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    shot = unit["shot"]
+    quotes = shot.get("quotes") or []
+    vsec = shot.get("voice_seconds")
+    if quotes and not isinstance(vsec, (int, float)):
+        find.add_hard("voice_unmeasured", f"{where} 含台词但缺少语音时长测算", rule["id"], where)
+        return
+    if isinstance(vsec, (int, float)):
+        cap = float(params["max"])
+        if float(vsec) > cap + 1e-9:
+            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过单镜上限 {fmt_num(cap)} 秒（请在自然气口拆为前后两镜接力）", rule["id"], where)
+        if float(vsec) > float(shot.get("seconds", 0)) + 1e-9:
+            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过镜长 {fmt_num(shot.get('seconds'))} 秒", rule["id"], where)
+
+
+def check_quote_anchor(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    valid_ids = {str(i.get("id")) for i in (doc.get("source_items") or []) if isinstance(i, dict)}
+    for q in unit["shot"].get("quotes") or []:
+        sid = str(q.get("source_id") or "").strip()
+        if not sid:
+            find.add_hard("quote_unbound", f"{where} 台词「{q.get('text')}」缺少 source_id 锚点", rule["id"], where)
+        elif sid not in valid_ids:
+            find.add_hard("quote_bad_ref", f"{where} 台词引用了不存在的 source_id={sid}", rule["id"], where)
+
+
+def check_dialogue_ratio(rule, params, doc, unit, find: Findings):
+    tot = total_seconds(doc)
+    if tot <= 0:
+        return
+    vtot = sum(float(s.get("voice_seconds") or 0) for g in (doc.get("groups") or []) for s in (g.get("shots") or []))
+    ratio = vtot / tot
+    if ratio < float(params["min"]) - 1e-9:
+        find.add_soft("pacing_dialogue_thin", f"台词语音占比 {ratio*100:.0f}% 低于常规参考值 {float(params['min'])*100:.0f}%（请确认无注水空镜）", rule["id"], "DOC")
+
+
+def check_dialogue_padding(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    shot = unit["shot"]
+    vsec = shot.get("voice_seconds")
+    if isinstance(vsec, (int, float)) and float(shot.get("seconds", 0)) > float(vsec) + float(params.get("max_pad", 2.0)) + 1e-9:
+        find.add_soft("pacing_padded_shot", f"{where} 镜长 {shot.get('seconds')}s 较台词 {fmt_num(vsec)}s 留白超 {params.get('max_pad')}s", rule["id"], where)
+
+
+def check_forbidden_shot_scale(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    words = params.get("words") or []
+    if not words:
+        return
+    shot = unit["shot"]
+    blob = f"{shot.get('scale', '')} {shot.get('action', '')} {shot.get('composition', '')}"
+    for w in words:
+        if w and w in blob:
+            find.add_hard("forbidden_shot_scale", f"{where} 使用了当前画幅禁用的景别「{w}」", rule["id"], where)
+
+
+def check_os_mouth(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    shot = unit["shot"]
+    has_os = any(q.get("voice_type") == "OS" for q in (shot.get("quotes") or [])) or bool(OS_MARK_RE.search(str(shot.get("action") or "")))
+    if not has_os:
+        return
+    act = str(shot.get("action") or "")
+    pos_text = MOUTH_NEG_RE.sub("", act)
+    if MOUTH_OPEN_RE.search(pos_text):
+        find.add_hard("os_mouth_unlocked", f"{where} 含内心 OS，但动作出现了开口/微张等反向描述", rule["id"], where)
+        return
+    if not MOUTH_CLOSED_RE.search(pos_text):
+        find.add_hard("os_mouth_unlocked", f"{where} 含内心 OS，动作栏必须正向写明「双唇闭合/口型静止」（仅写不做口型无效）", rule["id"], where)
+
+
+def check_costume(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    char_assets = ((doc.get("assets") or {}).get("人物") or {})
+    act = str(unit["shot"].get("action") or "")
+    for m in WEAR_COLOR_RE.finditer(act):
+        win = act[max(0, m.start() - 25):m.end() + 25]
+        if LIGHT_CTX_RE.search(win) or WEAR_QUALIFY_RE.search(win):
+            continue
+        for cname, cpath in char_assets.items():
+            if cname in win and not str(cpath or "").strip():
+                find.add_hard("costume_invented", f"{where} 给未绑定人物图的「{cname}」私自编造了服装颜色/款式", rule["id"], where)
+        if any(bad in win for bad in ("换上", "变成", "改穿")):
+            find.add_hard("costume_mutated", f"{where} 私自改动了人物既定服装造型", rule["id"], where)
+
+
+def check_screen_action_only(rule, params, doc, unit, find: Findings):
+    where = unit_label(unit)
+    act = str(unit["shot"].get("action") or "")
+    if SCREEN_BAD_POPUP_RE.search(act):
+        find.add_hard("screen_popup_forbidden", f"{where} 严禁写屏幕可读文字或悬浮弹窗（后期自行加弹幕）", rule["id"], where)
+        return
+    if SCREEN_MENTION_RE.search(act) and not SCREEN_SAFE_RE.search(act):
+        find.add_hard("screen_not_hidden", f"{where} 提及手机/屏幕时须写明「低头看手机/按灭屏幕/屏幕背对镜头或不入画」", rule["id"], where)
+
+
+def check_route_refs(rule, params, doc, unit, find: Findings):
+    positions = doc.get("positions") or {}
+    for i, route in enumerate(doc.get("routes") or [], 1):
+        for w in route.get("waypoints") or []:
+            if isinstance(w, str) and w not in positions:
+                find.add_hard("route_bad_ref", f"路线 #{i} 引用了未登记的点位编号「{w}」", rule["id"], "routes")
+
+
+def check_dialogue_full_coverage(rule, params, doc, unit, find: Findings):
+    """N-01：原文台词 100% 覆盖，且禁止把同一句完整台词重复塞入多个镜头凑时长。"""
+    source_items = doc.get("source_items") or []
+    smap = {str(i["id"]): i for i in source_items if isinstance(i, dict) and i.get("id")}
+    usages: dict[str, list[dict]] = {sid: [] for sid in smap}
+
+    for g in doc.get("groups") or []:
+        for s in g.get("shots") or []:
+            where = f"G{g.get('n')}S{s.get('n')}"
+            for q in s.get("quotes") or []:
+                sid = str(q.get("source_id") or "").strip()
+                if sid in usages:
+                    usages[sid].append({"where": where, "text": str(q.get("text") or "").strip(), "part": q.get("part")})
+
+    missing = [sid for sid, u in usages.items() if not u]
+    if missing:
+        preview = "、".join(f"{sid}({smap[sid].get('text','')[:24]})" for sid in missing[:8])
+        find.add_hard("dialogue_missing", f"漏掉了 {len(missing)} 句原文台词：{preview}", rule["id"], "DOC")
+
+    for sid, ulist in usages.items():
+        if len(ulist) <= 1:
+            continue
+        orig = str(smap[sid].get("text") or "").strip()
+        # 允许超长句拆为不重复的前后半句（part="1/2","2/2"），严禁两镜重复念同一句！
+        texts = [u["text"] for u in ulist]
+        if len(set(texts)) < len(texts) or any(t == orig for t in texts):
+            locs = "、".join(u["where"] for u in ulist)
+            find.add_hard("dialogue_duplicated", f"台词 {sid} 在 {locs} 被重复念诵（严禁同句复制塞两镜）", rule["id"], locs)
+
+
+def check_action_full_coverage(rule, params, doc, unit, find: Findings):
+    """N-02：原文 △/▷ 动作 100% 落到具体镜头。"""
+    actions = doc.get("source_actions") or []
+    if not actions:
+        return
+    amap = {str(a["id"]): a for a in actions if isinstance(a, dict) and a.get("id")}
+    covered = set()
+    for g in doc.get("groups") or []:
+        for s in g.get("shots") or []:
+            for aid in s.get("action_refs") or []:
+                covered.add(str(aid).strip())
+    missing = [aid for aid in amap if aid not in covered]
+    if missing:
+        preview = "、".join(f"{aid}({amap[aid].get('text','')[:18]})" for aid in missing[:8])
+        find.add_hard("action_missing", f"漏掉了 {len(missing)} 条原文 △/▷ 关键动作：{preview}", rule["id"], "DOC")
+
+
+def check_presence_timeline(rule, params, doc, unit, find: Findings):
+    """N-03：人物在场时间线硬门——入场前或离场后严禁出现在单镜在场或动作描述中。"""
+    vo_roles = set(doc.get("vo_characters") or [])
+    for g in doc.get("groups") or []:
+        gl = f"G{g.get('n')}"
+        present_entries = [e for e in (g.get("present") or []) if isinstance(e, dict) and e.get("name")]
+        present_names = {str(e["name"]) for e in present_entries}
+        enter_at = {str(e["name"]): int(e["enter_shot"]) for e in present_entries if e.get("enter_shot")}
+        exit_at = {str(e["name"]): int(e["exit_shot"]) for e in present_entries if e.get("exit_shot")}
+
+        # 检查不在本组 present 名单中的已登记人物是否偷偷混入画面描述
+        all_known_chars = set(((doc.get("assets") or {}).get("人物") or {}).keys())
+        base_known = {c.split("-")[0].split("·")[0] for c in all_known_chars}
+
+        for s in g.get("shots") or []:
+            sn = int(s.get("n", 1))
+            where = f"{gl}S{sn}"
+            onscreen = [str(x) for x in (s.get("onscreen") or [])]
+            act = str(s.get("action") or "")
+
+            for cname in onscreen:
+                if cname in vo_roles:
+                    find.add_hard("vo_character_onscreen", f"{where} 将画外音角色「{cname}」列入了入画名单", rule["id"], where)
+                if present_names and cname not in present_names:
+                    find.add_hard("character_not_in_group", f"{where} 出现了未在本组在场表登记的人物「{cname}」", rule["id"], where)
+                if cname in enter_at and sn < enter_at[cname]:
+                    find.add_hard("character_before_entry", f"{where}「{cname}」要到第 {enter_at[cname]} 镜才入场，不得提前入画", rule["id"], where)
+                if cname in exit_at and sn > exit_at[cname]:
+                    find.add_hard("character_after_exit", f"{where}「{cname}」已于第 {exit_at[cname]} 镜离场，不得继续在画", rule["id"], where)
+
+            for cname, eshot in enter_at.items():
+                if sn < eshot and cname in act:
+                    find.add_hard("character_before_entry", f"{where} 画面动作提前出现了第 {eshot} 镜才入场的「{cname}」", rule["id"], where)
+            for cname, xshot in exit_at.items():
+                if sn > xshot and cname in act:
+                    find.add_hard("character_after_exit", f"{where} 画面动作出现了第 {xshot} 镜已离场的「{cname}」", rule["id"], where)
+            if present_names and not g.get("is_flashback"):
+                for kname in base_known:
+                    if kname and kname not in present_names and kname not in vo_roles and kname in act:
+                        find.add_hard("absent_character_mentioned", f"{where} 动作提及了本组不在场的角色「{kname}」", rule["id"], where)
+
+
+def check_asset_appearance_order(rule, params, doc, unit, find: Findings):
+    """N-04：核验 @图片1..N 与 @音频1..M 严格匹配本组首次出场与首次发声顺序。"""
+    where = unit_label(unit)
+    g = unit["group"]
+    vo_roles = set(doc.get("vo_characters") or [])
+
+    expected_chars = []
+    expected_voices = []
+    for s in g.get("shots") or []:
+        for c in s.get("onscreen") or []:
+            cs = str(c).strip()
+            if cs and cs not in vo_roles and cs not in expected_chars:
+                expected_chars.append(cs)
+        for q in s.get("quotes") or []:
+            spk = str(q.get("speaker") or "").strip()
+            if spk and spk not in expected_voices:
+                expected_voices.append(spk)
+
+    char_imgs = [r["name"] for r in (g.get("image_refs") or []) if r.get("kind") == "character"]
+    # 仅比对确实绑定了图片的角色之间的相对先后顺序
+    filtered_expected = [c for c in expected_chars if c in char_imgs]
+    actual_prefix = [c for c in char_imgs if c in filtered_expected]
+    if actual_prefix != filtered_expected:
+        find.add_hard(
+            "image_order_mismatch",
+            f"{where} 角色参考图顺序 {actual_prefix} 与本组首次出场顺序 {filtered_expected} 不一致（会导致角色串位）",
+            rule["id"], where,
+        )
+
+    aud_spks = [a["speaker"] for a in (g.get("audio_refs") or [])]
+    if aud_spks != expected_voices:
+        find.add_hard(
+            "audio_order_mismatch",
+            f"{where} 参考音频顺序 {aud_spks} 与本组首次发声顺序 {expected_voices} 不一致",
+            rule["id"], where,
+        )
+
+
+def check_direct_prompt_clean(rule, params, doc, unit, find: Findings):
+    """N-05：直接渲染并扫描直投提示词文本，确保零内部编号、零坐标、零路径、零黑场标记污染。"""
+    tpl = doc.get("_direct_tpl_cache")
+    ruleset = doc.get("_ruleset_cache") or {}
+    if not tpl:
+        return
+    post_markers = params.get("post_markers") or []
+    pos_codes = set((doc.get("positions") or {}).keys())
+
+    for g in doc.get("groups") or []:
+        where = f"G{g.get('n')}"
+        rendered = core_renderer.render_direct_group(doc, g, ruleset, tpl)
+        for m in INTERNAL_LEAK_RE.finditer(rendered):
+            tok = m.group(0)
+            if tok in ALLOWED_SHORT_CODES:
+                continue
+            if tok in pos_codes or "\\" in tok or "素材/" in tok or tok.startswith("(") or re.match(r"^[A-Z]{1,2}\d", tok):
+                find.add_hard("direct_prompt_polluted", f"{where} 直投提示词残留内部符号或路径「{tok}」", rule["id"], where)
+                break
+        for pm in post_markers:
+            if pm and pm in rendered:
+                find.add_hard("post_marker_leaked", f"{where} 直投提示词混入了后期剪辑标记「{pm}」", rule["id"], where)
+
+
+def check_dialogue_format_clean(rule, params, doc, unit, find: Findings):
+    """N-06：台词纯净单一语言、禁混译文、禁台词后复述词语。"""
+    where = unit_label(unit)
+    shot = unit["shot"]
+    ruleset = doc.get("_ruleset_cache") or {}
+    eff = core_renderer.effective_params(ruleset, doc)
+    target_lang = eff.get("台词语言", "en")
+
+    act = str(shot.get("action") or "")
+    # 动作描述中禁止夹带引号台词（台词必须放在 quotes 数组由模板统一格式化，防复述诱发字幕）
+    if re.search(r"“[^”]{2,}”|「[^」]{2,}」|\"[^\"]{2,}\"", act):
+        find.add_hard("quote_in_action_prose", f"{where} 动作描述中直接夹带了引号台词（台词须放入 quotes 字段，禁止在动作里复述台词防冒字幕）", rule["id"], where)
+
+    for q in shot.get("quotes") or []:
+        txt = str(q.get("text") or "").strip()
+        if not txt:
+            find.add_hard("quote_empty", f"{where} 存在空台词条目", rule["id"], where)
+            continue
+        if target_lang == "en" and core_voice.CJK_RE.search(txt):
+            find.add_hard("bilingual_mixed_quote", f"{where} 英文台词混入了中文译文「{txt}」（极易诱发串语与双语字幕）", rule["id"], where)
+        if target_lang == "zh" and re.search(r"[A-Za-z]{4,}", txt):
+            # 允许极短专名缩写如 CEO / VIP / APP / B12，拦截整句英文混入中文台词
+            words = core_voice.WORD_RE.findall(txt)
+            if len(words) >= 3:
+                find.add_hard("bilingual_mixed_quote", f"{where} 中文台词混入了整句英文「{txt}」", rule["id"], where)
+
+
+def check_asset_limits_and_crowd(rule, params, doc, unit, find: Findings):
+    """N-07：图片 ≤30、音频 ≤10；>5 人必须绑单人切图，≥6 人必须绑多人实景定妆合成图。"""
+    where = unit_label(unit)
+    g = unit["group"]
+    imgs = g.get("image_refs") or []
+    auds = g.get("audio_refs") or []
+    if len(imgs) > int(params["max_images"]):
+        find.add_hard("too_many_images", f"{where} 参考图 {len(imgs)} 张超过 Seedance 2.5 上限 {params['max_images']} 张", rule["id"], where)
+    if len(auds) > int(params["max_audios"]):
+        find.add_hard("too_many_audios", f"{where} 参考音频 {len(auds)} 段超过上限 {params['max_audios']} 段", rule["id"], where)
+
+    onscreen_cnt = len(g.get("present") or [])
+    if not g.get("is_flashback"):
+        if onscreen_cnt > int(params["single_view_threshold"]):
+            single_map = ((doc.get("assets") or {}).get("单人切图") or {})
+            char_refs = [r for r in imgs if r.get("kind") == "character"]
+            for r in char_refs:
+                if r["asset_key"] not in single_map and r["name"] not in single_map and not r.get("is_single_portrait"):
+                    find.add_hard(
+                        "crowd_needs_single_portrait",
+                        f"{where} 同组在场 {onscreen_cnt} 人（>5人），角色「{r['name']}」必须提供或切出干净无字单人图",
+                        rule["id"], where,
+                    )
+        if onscreen_cnt >= int(params["composite_threshold"]):
+            if not str(g.get("composite_scene") or "").strip():
+                find.add_hard(
+                    "crowd_needs_composite_scene",
+                    f"{where} 同组在场 {onscreen_cnt} 人（≥6人），必须绑定多人实景定妆合成基准图（composite_scene）",
+                    rule["id"], where,
+                )
+
+
+def check_vertical_framing_guard(rule, params, doc, unit, find: Findings):
+    """N-08：横图拍 9:16 竖屏禁止硬塞全场大同框，单镜同框人数超 5 人软提示。"""
+    where = unit_label(unit)
+    ruleset = doc.get("_ruleset_cache") or {}
+    eff = core_renderer.effective_params(ruleset, doc)
+    if eff.get("画面比例") != "9:16":
+        return
+    shot = unit["shot"]
+    blob = f"{shot.get('composition', '')} {shot.get('action', '')}"
+    for bad in (params.get("forbidden") or []):
+        if bad and bad in blob:
+            find.add_hard("horizontal_wide_in_vertical", f"{where} 9:16 竖屏出现了横跨全场构图词「{bad}」，必须改为局部或纵深过肩取景", rule["id"], where)
+    onscreen = shot.get("onscreen") or []
+    if len(onscreen) > int(params.get("max_onscreen", 5)):
+        find.add_soft("crowded_single_shot", f"{where} 单镜同时入画 {len(onscreen)} 人（竖屏建议单镜 ≤5 人分切局部阵营）", rule["id"], where)
+
+
+def check_emotion_restraint(rule, params, doc, unit, find: Findings):
+    """N-09：禁用诱发瞳孔发光的过猛抽象情绪词。"""
+    where = unit_label(unit)
+    shot = unit["shot"]
+    blob = " ".join([
+        str(shot.get("action") or ""),
+        " ".join(str(q.get("emotion") or "") for q in (shot.get("quotes") or [])),
+    ])
+    for bad in (params.get("forbidden") or []):
+        if bad and bad in blob:
+            find.add_hard("extreme_emotion_eye_glow", f"{where} 含有易诱发眼睛发光的过猛情绪词「{bad}」，请改为可见生理微动作", rule["id"], where)
+
+
+def check_speech_rate_and_budget_gate(rule, params, doc, unit, find: Findings):
+    """N-10：锁死标准语速，禁止 AI 偷偷调快语速；超长剧本未获用户拍板前拒绝编译。"""
+    std = params.get("rates") or {"en": 2.2, "zh": 3.2}
+    for item in doc.get("source_items") or []:
+        lang = item.get("language", "en")
+        expected = float(std.get(lang, 2.2))
+        if abs(float(item.get("rate", expected)) - expected) > 1e-6:
+            find.add_hard("speech_rate_tampered", f"原文台词 {item.get('id')} 语速被篡改为 {item.get('rate')}（标准锁死 {expected}）", rule["id"], "source_items")
+    for g in doc.get("groups") or []:
+        for s in g.get("shots") or []:
+            where = f"G{g.get('n')}S{s.get('n')}"
+            for q in s.get("quotes") or []:
+                txt = str(q.get("text") or "")
+                lang = core_voice.detect_language(txt)
+                lang = "en" if lang == "en" else "zh"
+                expected = float(std.get(lang, 2.2))
+                if abs(float(q.get("rate", expected)) - expected) > 1e-6:
+                    find.add_hard("speech_rate_tampered", f"{where} 台词语速被篡改为 {q.get('rate')}（标准锁死 {expected}）", rule["id"], where)
+
+    cost = doc.get("cost") or {}
+    meta = doc.get("meta") or {}
+    if cost.get("requires_user_decision") and not meta.get("over_budget_approved"):
+        find.add_hard(
+            "over_budget_unapproved",
+            "本集剧本按正常语速已超出常规 120s/7组 容量，必须先询问用户并获准后将 meta.over_budget_approved 设为 true",
+            rule["id"], "meta",
+        )
+
+
+def check_flashback_isolation(rule, params, doc, unit, find: Findings):
+    """N-11：回忆独立成组、不绑实景图、禁柔光/泛黄/闪白等额外滤镜特效。"""
+    where = unit_label(unit)
+    g = unit["group"]
+    shots = g.get("shots") or []
+    shot_fb_flags = [bool(s.get("is_flashback")) or ("回忆" in str(s.get("action") or "") and "想起" not in str(s.get("action") or "")) for s in shots]
+
+    if g.get("is_flashback"):
+        if str(g.get("scene") or "").strip():
+            find.add_hard("flashback_bound_scene", f"{where} 回忆组不得绑定固定实景 scene（应留空由文字直接生成）", rule["id"], where)
+        if any(r.get("kind") in ("scene", "composite_scene") for r in (g.get("image_refs") or [])):
+            find.add_hard("flashback_bound_scene", f"{where} 回忆组的参考图清单不得包含场景图", rule["id"], where)
+        blob = " ".join(str(s.get("action") or "") + " " + str(s.get("lighting") or "") for s in shots)
+        for fx in (params.get("forbidden_fx") or []):
+            if fx and fx in blob:
+                find.add_hard("flashback_fx_forbidden", f"{where} 回忆组使用了禁用滤镜/转场词「{fx}」", rule["id"], where)
+    else:
+        if any(shot_fb_flags):
+            find.add_hard("flashback_mixed_in_group", f"{where} 将回忆镜头与现实场景混在同一组，必须独立成组", rule["id"], where)
+
+
+def check_vo_and_single_costume_lock(rule, params, doc, unit, find: Findings):
+    """N-12：电话 VO / 广播只传 @音频 严禁传人物图；同角色单组只准绑 1 张造型图。"""
+    where = unit_label(unit)
+    g = unit["group"]
+    vo_roles = set(doc.get("vo_characters") or [])
+    for a in g.get("audio_refs") or []:
+        if a.get("voice_only"):
+            vo_roles.add(str(a["speaker"]))
+
+    seen_base: dict[str, str] = {}
+    for r in g.get("image_refs") or []:
+        if r.get("kind") != "character":
+            continue
+        cname = str(r.get("name") or "")
+        base = str(r.get("base_character") or cname)
+        if cname in vo_roles or base in vo_roles:
+            find.add_hard("vo_has_image_ref", f"{where} 画外音/电话角色「{cname}」严禁上传人物参考图（否则会被画进房间）", rule["id"], where)
+        if base in seen_base and seen_base[base] != r.get("path"):
+            find.add_hard("duplicate_character_costume", f"{where} 同一角色「{base}」在本组同时绑定了多张造型图（易出双胞胎分身）", rule["id"], where)
+        seen_base[base] = str(r.get("path") or "")
+
+
+def check_group_tail_breathing(rule, params, doc, unit, find: Findings):
+    """N-13：组尾剪辑气口——最后一镜若含台词，必须至少留 0.8s 余量，严禁卡在最后一秒断句。"""
+    where = unit_label(unit)
+    shots = unit["group"].get("shots") or []
+    if not shots:
+        return
+    last = shots[-1]
+    vsec = last.get("voice_seconds")
+    if isinstance(vsec, (int, float)) and float(vsec) > 0:
+        remain = float(last.get("seconds", 0)) - float(vsec)
+        if remain < float(params.get("min_tail", 0.8)) - 1e-9:
+            find.add_hard(
+                "group_tail_clipped",
+                f"{where} 末镜（S{last.get('n')}）镜长 {last.get('seconds')}s 但台词占 {fmt_num(vsec)}s，末尾不足 {params.get('min_tail')}s 闭口收尾气口（请加 1s 或补 1 秒无台词收尾反应镜）",
+                rule["id"], f"{where}S{last.get('n')}",
+            )
+
+
+def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
+    """美学结构与防编造检查（软提示单调构图，硬拦私造母题道具与非法配方名）。"""
+    params = core_renderer.effective_params(ruleset, doc)
+    recipes = set(params.get("视觉配方库") or [])
+
+    for g in doc.get("groups") or []:
+        gl = f"G{g.get('n')}"
+        rcp = str(g.get("recipe") or "").strip()
+        if not rcp:
+            find.add_soft("recipe_missing", f"{gl} 未标注导演视觉配方（建议从 10 大配方选 1）", "AES-01", gl)
+        elif rcp not in recipes:
+            find.add_hard("recipe_unknown", f"{gl} 视觉配方「{rcp}」不在标准 10 大配方库中", "AES-01", gl)
+
+    all_shots = [s for g in (doc.get("groups") or []) for s in (g.get("shots") or [])]
+    if len(all_shots) >= 5:
+        flat = sum(
+            1 for s in all_shots
+            if "中景" in str(s.get("scale", "")) and "平视" in str(s.get("angle", ""))
+        )
+        if flat / len(all_shots) > 0.60:
+            find.add_soft(
+                "monotone_framing",
+                f"全集 {len(all_shots)} 镜中有 {flat} 镜（>{60}%）均为「中景+平视」，建议在权力转折与情绪落点增加微仰/微俯与近景/特写层次",
+                "AES-02", "DOC",
+            )
+
+    vd = doc.get("visual_design") or {}
+    motif = str(vd.get("motif_prop") or "").strip()
+    if motif and motif not in ("无", "无特定母题物件"):
+        # 母题物件关键词必须能在登记道具或原文剧本台词/动作中找到依据，严禁凭空造新道具
+        prop_names = list(((doc.get("assets") or {}).get("道具") or {}).keys())
+        script_blob = " ".join(
+            [str(i.get("text", "")) + str(i.get("ref_translation", "")) for i in (doc.get("source_items") or [])]
+            + [str(a.get("text", "")) for a in (doc.get("source_actions") or [])]
+            + prop_names
+        )
+        key_noun = re.split(r"[—\-：:（(，, ]", motif)[0].strip()
+        if key_noun and len(key_noun) <= 10 and script_blob.strip() and key_noun not in script_blob:
+            find.add_hard("motif_prop_invented", f"母题物件「{key_noun}」既不在登记道具中，也未在原剧本出现（严禁凭空加戏造道具）", "AES-03", "visual_design")
+
+
+CHECKS = {
+    "min_count": check_min_count,
+    "range": check_range,
+    "max_value": check_max_value,
+    "goal_range": check_goal_range,
+    "axis_lock": check_axis_lock,
+    "scene_groups": check_scene_groups,
+    "group_count_soft": check_group_count_soft,
+    "non_empty": check_non_empty,
+    "shot_duration_range": check_shot_duration_range,
+    "shot_timeline": check_shot_timeline,
+    "shot_camera_fields": check_shot_camera_fields,
+    "forbidden_word": check_forbidden_word,
+    "integer_seconds": check_integer_seconds,
+    "state_continuity": check_state_continuity,
+    "voice_limit": check_voice_limit,
+    "quote_anchor": check_quote_anchor,
+    "dialogue_ratio": check_dialogue_ratio,
+    "dialogue_padding": check_dialogue_padding,
+    "forbidden_shot_scale": check_forbidden_shot_scale,
+    "os_mouth": check_os_mouth,
+    "costume": check_costume,
+    "screen_action_only": check_screen_action_only,
+    "route_refs": check_route_refs,
+    "dialogue_full_coverage": check_dialogue_full_coverage,
+    "action_full_coverage": check_action_full_coverage,
+    "presence_timeline": check_presence_timeline,
+    "asset_appearance_order": check_asset_appearance_order,
+    "direct_prompt_clean": check_direct_prompt_clean,
+    "dialogue_format_clean": check_dialogue_format_clean,
+    "asset_limits_and_crowd": check_asset_limits_and_crowd,
+    "vertical_framing_guard": check_vertical_framing_guard,
+    "emotion_restraint": check_emotion_restraint,
+    "speech_rate_and_budget_gate": check_speech_rate_and_budget_gate,
+    "flashback_isolation": check_flashback_isolation,
+    "vo_and_single_costume_lock": check_vo_and_single_costume_lock,
+    "group_tail_breathing": check_group_tail_breathing,
+}
+
+
+def resolve_param_refs(obj, params: dict):
+    if isinstance(obj, dict) and "$ref" in obj:
+        key = obj["$ref"]
+        if key not in params:
+            raise KeyError(f"规则引用了不存在的参数：{key}")
+        val = params[key]
+        if "index" in obj:
+            return val[int(obj["index"])]
+        return val
+    if isinstance(obj, list):
+        return [resolve_param_refs(x, params) for x in obj]
+    if isinstance(obj, dict):
+        return {k: resolve_param_refs(v, params) for k, v in obj.items()}
+    return obj
+
+
+def validate(doc: dict, ruleset: dict, direct_tpl_text: str = "") -> Findings:
+    find = Findings()
+    if not isinstance(doc, dict) or not isinstance(doc.get("groups"), list):
+        find.add_hard("doc_empty", "分镜根节点必须包含 groups 数组", "DOC-001", "DOC")
+        return find
+    if not doc["groups"]:
+        find.add_hard("doc_empty", "groups 为空，分镜不得为空文档", "DOC-001", "DOC")
+        return find
+
+    eff_params = core_renderer.effective_params(ruleset, doc)
+    doc["_ruleset_cache"] = ruleset
+    doc["_direct_tpl_cache"] = direct_tpl_text
+
+    try:
+        for rule in ruleset.get("rules") or []:
+            if rule.get("layer") != "M":
+                continue
+            cname = rule.get("check")
+            fn = CHECKS.get(cname)
+            if fn is None:
+                find.add_hard("unknown_check", f"规则 {rule.get('id')} 引用了未实现的检查器 {cname}", rule.get("id", ""), "DOC")
+                continue
+            rparams = resolve_param_refs(rule.get("params") or {}, eff_params)
+            scope = rule.get("scope") or "doc"
+            try:
+                if scope == "shot":
+                    for g in doc.get("groups") or []:
+                        for s in g.get("shots") or []:
+                            fn(rule, rparams, doc, {"group": g, "shot": s, "doc": doc}, find)
+                elif scope == "group":
+                    for g in doc.get("groups") or []:
+                        fn(rule, rparams, doc, {"group": g, "shot": None, "doc": doc}, find)
+                else:
+                    fn(rule, rparams, doc, {"group": None, "shot": None, "doc": doc}, find)
+            except Exception as exc:
+                find.add_hard("check_crashed", f"规则 {rule.get('id')} 运行异常：{type(exc).__name__}: {exc}", rule.get("id", ""), "DOC")
+
+        run_aesthetic_checks(doc, ruleset, find)
+    finally:
+        doc.pop("_ruleset_cache", None)
+        doc.pop("_direct_tpl_cache", None)
+
+    return find
