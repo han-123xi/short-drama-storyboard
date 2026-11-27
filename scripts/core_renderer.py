@@ -285,6 +285,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     params = effective_params(ruleset, doc)
     positions = doc.get("positions") or {}
     heights = ((doc.get("assets") or {}).get("身高比例") or "")
+    appearance_anchors = ((doc.get("assets") or {}).get("角色外观锚点") or {})
 
     img_ByName = {r["name"]: r["tag"] for r in (group.get("image_refs") or []) if r.get("kind") == "character"}
     aud_ByName = {r["speaker"]: r["tag"] for r in (group.get("audio_refs") or [])}
@@ -322,7 +323,13 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         for e in present_entries:
             cname = str(e.get("name") or "")
             itag = img_ByName.get(cname, "")
-            tag_prefix = f"{cname}（参考{itag}）" if itag else cname
+            look_note = str(appearance_anchors.get(cname) or "").strip()
+            if itag:
+                tag_prefix = f"{cname}（参考{itag}）"
+            elif look_note:
+                tag_prefix = f"{cname}（{look_note}）"
+            else:
+                tag_prefix = cname
             pos_info = positions.get(str(e.get("pos") or "")) or {}
             anchor = e.get("anchor") or pos_info.get("anchor") or ""
             side = e.get("screen_side") or ""
