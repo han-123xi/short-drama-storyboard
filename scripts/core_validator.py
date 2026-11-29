@@ -45,9 +45,11 @@ INTERNAL_LEAK_RE = re.compile(
     r"|[A-Za-z]:\\[^\s]+"
     r"|素材/[^\s）)]+"
 )
-ALLOWED_SHORT_CODES = {"3D", "2D", "4K", "B1", "B2", "F1"}
+ALLOWED_SHORT_CODES = {"3D", "2D", "B1", "B2", "F1"}
+GROUP_SHOT_META_RE = re.compile(r"第\s*\d+\s*[组镜]|前\s*\d+\s*镜|后\s*\d+\s*镜|全集末|全剧末")
+API_PARAM_LEAK_RE = re.compile(r"(?<![A-Za-z0-9])(?:9:16|16:9|24fps|30fps|60fps|4K|1080[pP]|720[pP])(?![A-Za-z0-9])")
 
-DIALOGUE_LINE_RE = re.compile(r"(?:台词|画外音)（[^）]{1,30}）：“([^”]+)”")
+DIALOGUE_LINE_RE = re.compile(r"(?:说|画外音)[:：]\{([^\}]+)\}")
 
 
 def fmt_num(x) -> str:
@@ -492,7 +494,7 @@ def check_asset_appearance_order(rule, params, doc, unit, find: Findings):
 
 
 def check_direct_prompt_clean(rule, params, doc, unit, find: Findings):
-    """N-05：直接渲染并扫描直投提示词文本，确保零内部编号、零坐标、零路径、零黑场标记污染。"""
+    """N-05：直接渲染并扫描直投提示词文本，确保零内部编号、零跨组镜号元信息、零页面参数、零坐标、零路径、零黑场标记污染。"""
     tpl = doc.get("_direct_tpl_cache")
     ruleset = doc.get("_ruleset_cache") or {}
     if not tpl:
@@ -510,13 +512,27 @@ def check_direct_prompt_clean(rule, params, doc, unit, find: Findings):
             if tok in pos_codes or "\\" in tok or "素材/" in tok or tok.startswith("(") or re.match(r"^[A-Z]{1,2}\d", tok):
                 find.add_hard("direct_prompt_polluted", f"{where} 直投提示词残留内部符号或路径「{tok}」", rule["id"], where)
                 break
+        m_meta = GROUP_SHOT_META_RE.search(rendered)
+        if m_meta:
+            find.add_hard(
+                "group_meta_leaked",
+                f"{where} 直投提示词泄露了跨组/镜号元信息「{m_meta.group(0)}」（单组提示词须自包含，局部换装请用 group.appearance_overrides）",
+                rule["id"], where,
+            )
+        m_param = API_PARAM_LEAK_RE.search(rendered)
+        if m_param:
+            find.add_hard(
+                "api_param_leaked",
+                f"{where} 直投提示词混入了页面生成参数「{m_param.group(0)}」（画幅/帧率/清晰度须在网页控件设置，不写进正文）",
+                rule["id"], where,
+            )
         for pm in post_markers:
             if pm and pm in rendered:
                 find.add_hard("post_marker_leaked", f"{where} 直投提示词混入了后期剪辑标记「{pm}」", rule["id"], where)
 
 
 def check_dialogue_format_clean(rule, params, doc, unit, find: Findings):
-    """N-06：台词纯净单一语言、禁混译文、禁台词后复述词语。"""
+    """N-06：台词纯净单一语言、禁混译文、禁在动作描述中夹带引号或花括号复述台词。"""
     where = unit_label(unit)
     shot = unit["shot"]
     ruleset = doc.get("_ruleset_cache") or {}
@@ -524,9 +540,9 @@ def check_dialogue_format_clean(rule, params, doc, unit, find: Findings):
     target_lang = eff.get("台词语言", "en")
 
     act = str(shot.get("action") or "")
-    # 动作描述中禁止夹带引号台词（台词必须放在 quotes 数组由模板统一格式化，防复述诱发字幕）
-    if re.search(r"“[^”]{2,}”|「[^」]{2,}」|\"[^\"]{2,}\"", act):
-        find.add_hard("quote_in_action_prose", f"{where} 动作描述中直接夹带了引号台词（台词须放入 quotes 字段，禁止在动作里复述台词防冒字幕）", rule["id"], where)
+    # 动作描述中禁止夹带引号或花括号台词（台词必须放在 quotes 数组由模板统一用 {} 格式化，防复述诱发字幕）
+    if re.search(r"“[^”]{2,}”|「[^」]{2,}」|\"[^\"]{2,}\"|\{[^\}]{2,}\}", act):
+        find.add_hard("quote_in_action_prose", f"{where} 动作描述中直接夹带了台词文本（台词须放入 quotes 字段，禁止在动作里复述台词防冒字幕）", rule["id"], where)
 
     for q in shot.get("quotes") or []:
         txt = str(q.get("text") or "").strip()

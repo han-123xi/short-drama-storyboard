@@ -214,6 +214,13 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
     add("bad_N05_internal_coord_leak", "direct_prompt_polluted", lambda d: d["groups"][0]["shots"][0].update({
         "action": "拉斐尔坐在坐标(0.65,0.56)摘下腕表放到茶几",
     }))
+    add("bad_N05_group_meta_leak", "group_meta_leaked", lambda d: d["assets"].update({
+        "角色外观锚点": {"瑟琳娜": "第1组前4镜外穿风衣，此后至全集末穿针织衫"},
+        "人物": {"拉斐尔": d["assets"]["人物"]["拉斐尔"]},
+    }))
+    add("bad_N05_api_param_leak", "api_param_leaked", lambda d: d["groups"][0]["shots"][0].update({
+        "composition": "9:16竖屏4K超清取景，拉斐尔占右侧",
+    }))
     add("bad_N05_post_blackout_leak", "post_marker_leaked", lambda d: d["groups"][0]["shots"][2].update({
         "action": "两人双唇紧闭对视一秒后画面切黑进入THE END",
     }))
@@ -381,6 +388,10 @@ def main() -> int:
                 p_ok_pub.returncode == 0
                 and (out_dir / "分镜.md").is_file()
                 and md_body.count("低频悬疑氛围铺底音") >= 2
+                and "【参考素材职责】" in md_body
+                and "不采用图中无关人物" in md_body
+                and "使用英语说：{Three years, and you still ask me every day.}" in md_body
+                and "音效：<金属表扣轻碰茶几玻璃声>" in md_body
                 and not (out_dir / "直投").exists()
                 and not (out_dir / "审阅稿.md").exists()
                 and not (out_dir / "检查结果.json").exists()
@@ -413,7 +424,7 @@ def main() -> int:
         g2["shots"][1]["quotes"] = []
         g2["shots"][2]["quotes"] = []
         d2["groups"].append(g2)
-        d2["groups"][1]["transition_note"] = "承接第1组末态，两人位置与茶几腕表保持不变"
+        d2["groups"][1]["transition_note"] = "两人维持原位对峙，木茶几上的金属腕表保持固定不动"
         (lock_base / "分镜.sb.json").write_text(json.dumps(d2, ensure_ascii=False, indent=2), encoding="utf-8")
         d2_mod = copy.deepcopy(d2)
         d2_mod["groups"][0]["goal"] = "偷偷改动了受保护的第1组生成目标文字内容"

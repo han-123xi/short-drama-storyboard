@@ -258,78 +258,101 @@ def _clean_for_direct(text: str, positions: dict) -> str:
 
 
 def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) -> str:
-    """渲染单组 Seedance 2.5 纯净直投提示词文本（供嵌入 分镜.md 代码块及 N-05 纯净度检查）。"""
+    """渲染单组 Seedance 2.5 纯净直投提示词文本（对齐官方 sd25-pe 素材职责正反向声明、花括号台词与尖括号音效语法）。"""
     params = effective_params(ruleset, doc)
+    lang_default = params.get("台词语言", "en")
     positions = doc.get("positions") or {}
     heights = ((doc.get("assets") or {}).get("身高比例") or "")
     appearance_anchors = ((doc.get("assets") or {}).get("角色外观锚点") or {})
+    group_overrides = group.get("appearance_overrides") or {}
 
     img_ByName = {r["name"]: r["tag"] for r in (group.get("image_refs") or []) if r.get("kind") == "character"}
     scene_refs = [r for r in (group.get("image_refs") or []) if r.get("kind") in ("scene", "composite_scene")]
     prop_refs = [r for r in (group.get("image_refs") or []) if r.get("kind") == "prop"]
     aud_ByName = {r["speaker"]: r["tag"] for r in (group.get("audio_refs") or [])}
 
-    ref_lines = []
-    used_aud = set()
+    shots_by_n = {int(s.get("n", i)): s for i, s in enumerate(group.get("shots") or [], 1)}
+    group_end_sec = core_diagram.fmt_seconds(group.get("seconds", 0))
+
+    duty_lines = []
     for r in group.get("image_refs") or []:
-        if r.get("kind") == "character":
-            cname = r["name"]
-            atag = aud_ByName.get(cname)
-            if atag:
-                used_aud.add(cname)
-                ref_lines.append(f"- {r['tag']}：{r['desc']} ｜ {atag}：{cname}参考音色")
-            else:
-                ref_lines.append(f"- {r['tag']}：{r['desc']}（本组闭口无台词）")
+        kind = r.get("kind")
+        if kind == "character":
+            duty_lines.append(f"{r['tag']}用于{r['name']}的五官、发型与服装造型，不采用原图背景、多视角排版边框与文字标注。")
+        elif kind == "composite_scene":
+            duty_lines.append(f"{r['tag']}用于{r['name']}的多人实景定妆站位关系、空间结构、家具固定位置与光线方向，不采用图中无关文字标注。")
+        elif kind == "scene":
+            duty_lines.append(f"{r['tag']}用于{r['name']}的空间布局、家具陈设固定位置与环境光线方向，不采用图中无关人物。")
+        elif kind == "prop":
+            duty_lines.append(f"{r['tag']}用于关键道具{r['name']}的外观形态与材质细节，不采用原图背景与文字标注。")
         else:
-            ref_lines.append(f"- {r['tag']}：{r['desc']}")
+            duty_lines.append(f"{r['tag']}用于{r['desc']}参考，不采用无关背景与文字标注。")
+
     for a in group.get("audio_refs") or []:
-        if a["speaker"] not in used_aud:
-            ref_lines.append(f"- {a['tag']}：{a['desc']}")
-    if not ref_lines:
-        ref_lines.append("- （本组无外部图片/音频绑定，按下方文字描述直接生成）")
+        if a.get("voice_only"):
+            duty_lines.append(f"{a['tag']}用于{a['speaker']}的电话/画外音音色参考（仅采用声音，该人物绝不入画）。")
+        else:
+            duty_lines.append(f"{a['tag']}用于{a['speaker']}的说话音色参考。")
+
+    if not duty_lines:
+        duty_lines.append("本组无外部图片与音频参考，直接按下方主体设定与事件脚本生成。")
 
     if group.get("is_flashback"):
-        spatial_text = str(group.get("spatial_prose") or "本组为独立回忆片段，不绑定固定实景图，按各时间段具体环境与人物关系生成。")
+        spatial_text = str(group.get("spatial_prose") or "本组为独立回忆片段，不绑定固定实景图，按各时间段具体环境、人物固定站位与物品归属生成。")
     else:
         present_entries = group.get("present") or []
         names_str = "、".join(str(e.get("name")) for e in present_entries if e.get("name"))
         vo_in_group = [a["speaker"] for a in (group.get("audio_refs") or []) if a.get("voice_only")]
-        vo_clause = f"（{'、'.join(vo_in_group)}仅为画外/电话声音，人物绝不入画）" if vo_in_group else ""
+        vo_clause = f"（{'、'.join(vo_in_group)}仅为电话/画外声音，人物全程绝不入画）" if vo_in_group else ""
         axis = _clean_for_direct(group.get("camera_lock") or "", positions)
 
         person_clauses = []
         for e in present_entries:
             cname = str(e.get("name") or "")
             itag = img_ByName.get(cname, "")
-            look_note = str(appearance_anchors.get(cname) or "").strip()
-            if itag:
-                tag_prefix = f"{cname}（参考{itag}）"
+            override_note = str(group_overrides.get(cname) or "").strip()
+            look_note = override_note or str(appearance_anchors.get(cname) or "").strip()
+            if itag and override_note:
+                tag_prefix = f"{cname}（外貌与基础服装参考{itag}，{override_note}）"
+            elif itag:
+                tag_prefix = f"{cname}（外貌与服装参考{itag}）"
             elif look_note:
                 tag_prefix = f"{cname}（{look_note}）"
             else:
                 tag_prefix = cname
+
+            entry_note = ""
+            if e.get("enter_shot") and int(e["enter_shot"]) > 1:
+                in_shot = shots_by_n.get(int(e["enter_shot"]))
+                t_in = core_diagram.fmt_seconds(in_shot.get("start", 0)) if in_shot else "中途"
+                entry_note = f"（{t_in}秒入场，0-{t_in}秒不入画）"
+
+            exit_note = ""
+            if e.get("exit_shot"):
+                out_shot = shots_by_n.get(int(e["exit_shot"]))
+                t_out = core_diagram.fmt_seconds(out_shot.get("end", 0)) if out_shot else "中途"
+                exit_note = f"（{t_out}秒离场，{t_out}-{group_end_sec}秒不入画）"
+
             pos_info = positions.get(str(e.get("pos") or "")) or {}
             anchor = e.get("anchor") or pos_info.get("anchor") or ""
             side = e.get("screen_side") or ""
             posture = e.get("posture") or ""
             facing = e.get("facing") or ""
             holding = e.get("holding") or ""
-            entry_note = f"（于第{e['enter_shot']}镜入场，此前不入画）" if e.get("enter_shot") else ""
-            exit_note = f"（于第{e['exit_shot']}镜离场，此后不入画）" if e.get("exit_shot") else ""
             detail = "，".join(x for x in [side, anchor, posture, facing, holding] if x)
             person_clauses.append(f"{tag_prefix}{entry_note}{exit_note}：{detail}")
 
-        prev_link = f"承接上组状态：{group['transition_note']}。" if group.get("transition_note") else ""
+        prev_link = f"承接上组末态：{_clean_for_direct(group['transition_note'], positions).rstrip('。')}。" if group.get("transition_note") else ""
         scene_lock_clause = (
-            f"场景空间结构、家具陈设与环境色温光影严格参考{scene_refs[0]['tag']}。"
+            f"空间结构与家具固定摆放对齐{scene_refs[0]['tag']}。"
             if scene_refs else ""
         )
         prop_lock_clause = (
-            "关键道具外观参考" + "、".join(f"{p['name']}（{p['tag']}）" for p in prop_refs) + "。"
+            "关键道具形态对齐" + "、".join(f"{p['name']}（{p['tag']}）" for p in prop_refs) + "。"
             if prop_refs else ""
         )
         props_ledger = str(group.get("props_state") or "").strip()
-        props_ledger_clause = f"物品摆放锁定：{_clean_for_direct(props_ledger, positions).rstrip('。')}。" if props_ledger else ""
+        props_ledger_clause = f"物品数量与固定摆放：{_clean_for_direct(props_ledger, positions).rstrip('。')}。" if props_ledger else ""
         height_clause = f" {heights.rstrip('。')}。" if heights else ""
         spatial_text = (
             f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
@@ -358,16 +381,20 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             spk = str(q.get("speaker") or "").strip()
             speaking_in_shot.add(spk)
             emo = str(q.get("emotion") or "自然克制").strip()
-            txt = str(q.get("text") or "").strip()
+            txt = str(q.get("text") or "").strip().strip("{}“”\"'")
             vtype = str(q.get("voice_type") or "对白")
             atag = aud_ByName.get(spk, "")
             ref_hint = f"，音色参考{atag}" if atag else ""
+            q_lang = core_voice.detect_language(txt)
+            if q_lang not in ("en", "zh"):
+                q_lang = lang_default
+            lang_phrase = "使用英语" if q_lang == "en" else ""
             if vtype == "OS":
-                q_parts.append(f"{spk}内心独白画外音（{emo}{ref_hint}）：“{txt}”")
+                q_parts.append(f"{spk}（{emo}{ref_hint}，画面内双唇闭合不开口）{lang_phrase}内心独白画外音：{{{txt}}}")
             elif vtype == "VO":
-                q_parts.append(f"{spk}画外音（{emo}{ref_hint}，人物不入画）：“{txt}”")
+                q_parts.append(f"{spk}（{emo}{ref_hint}，电话/画外音，人物不入画）{lang_phrase}画外音说：{{{txt}}}")
             else:
-                q_parts.append(f"{spk}台词（{emo}{ref_hint}）：“{txt}”")
+                q_parts.append(f"{spk}（{emo}{ref_hint}）{lang_phrase}说：{{{txt}}}")
 
         silent_clause = ""
         if q_parts and any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or [])):
@@ -376,8 +403,8 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             if others or onscreen_total > 1:
                 silent_clause = " 未开口人物双唇自然轻合，保持真实呼吸、自然眨眼与生动的眼神倾听微反应。"
 
-        sfx = str(shot.get("sfx") or "").strip()
-        sfx_clause = f" 环境动作音：{sfx.rstrip('。')}。" if sfx else ""
+        sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
+        sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
 
         segs = [s for s in [cam_str, act_str] if s]
         body = "。".join(segs) + "。"
@@ -393,19 +420,17 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     elif group.get("lighting_base"):
         extra_style = f" 实景主光源：{str(group['lighting_base']).rstrip('。')}。"
 
-    exclusions = list(params.get("固定排除内容") or [])
-    for extra_neg in (group.get("extra_exclusions") or []):
-        if extra_neg not in exclusions:
-            exclusions.append(str(extra_neg))
+    extra_negs = [str(x).strip() for x in (group.get("extra_exclusions") or []) if str(x).strip()]
+    extra_neg_clause = f" 额外排除：{'、'.join(extra_negs)}。" if extra_negs else ""
 
     mapping = {
         "生成目标": str(group.get("goal") or "").strip(),
+        "参考素材职责列表": "\n".join(duty_lines),
+        "主体与空间锚定": spatial_text,
+        "事件脚本列表": "\n".join(shot_lines),
         "电影质感底座": str(params.get("电影质感底座") or "").rstrip("。 ") + "。",
         "额外风格说明": extra_style,
-        "参考素材列表": "\n".join(ref_lines),
-        "主体与空间关系": spatial_text,
-        "时间轴镜头列表": "\n".join(shot_lines),
-        "排除内容列表": "、".join(exclusions),
+        "额外排除说明": extra_neg_clause,
     }
     return UnicodeTemplate(tpl_text).substitute(mapping).strip()
 
