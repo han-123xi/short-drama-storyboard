@@ -19,7 +19,7 @@
 ### 方式一：通过 GitHub 克隆安装（推荐，方便后续一键 `git pull` 更新）
 
 ```bash
-git clone <你的GitHub仓库地址> "%USERPROFILE%\.agents\skills\短剧分镜编译"
+git clone https://github.com/han-123xi/-.git "%USERPROFILE%\.agents\skills\短剧分镜编译"
 python "%USERPROFILE%\.agents\skills\短剧分镜编译\install.py"
 ```
 
