@@ -67,17 +67,53 @@ def load_ruleset() -> dict:
     return read_json_strict(RULES_PATH)
 
 
-def scan_media_dir(folder: str | None, exts: set[str]) -> dict[str, str]:
-    if not folder:
+def scan_media_input(spec: str | None, exts: set[str]) -> dict[str, str]:
+    """支持传入文件夹路径、单个文件路径、逗号/分号分隔的多个文件路径，或『逻辑名=文件路径』（完美适配用户在对话框直接拖入单张场景图/角色图）。"""
+    if not spec:
         return {}
-    p = Path(folder).resolve()
-    if not p.is_dir():
-        return {}
-    out = {}
-    for item in sorted(p.iterdir()):
-        if item.is_file() and item.suffix.lower() in exts:
-            out[item.stem] = str(item)
+    out: dict[str, str] = {}
+    # 若整体是一个真实存在的目录或文件，直接处理（防路径本身带分号/逗号被误切）
+    whole = Path(spec).resolve() if "=" not in spec and Path(spec).exists() else None
+    tokens = [spec] if whole is not None else [t.strip() for t in re.split(r"[;,；，]", spec) if t.strip()]
+
+    for tok in tokens:
+        explicit_name = None
+        path_str = tok
+        if "=" in tok and not Path(tok).exists():
+            k, v = tok.split("=", 1)
+            explicit_name = k.strip()
+            path_str = v.strip().strip("\"'")
+        p = Path(path_str).resolve()
+        if p.is_dir():
+            for item in sorted(p.iterdir()):
+                if item.is_file() and item.suffix.lower() in exts:
+                    out[item.stem] = str(item)
+        elif p.is_file() and p.suffix.lower() in exts:
+            out[explicit_name or p.stem] = str(p)
     return out
+
+
+def scan_assets_root(root_dir: str | None) -> dict[str, dict[str, str]]:
+    """从全剧总资产目录自动扫描 人物/ 场景/ 道具/ 音色/ 子目录。"""
+    res = {"scenes": {}, "chars": {}, "props": {}, "voices": {}}
+    if not root_dir:
+        return res
+    root = Path(root_dir).resolve()
+    if not root.is_dir():
+        return res
+    alias_map = {
+        "scenes": ("场景", "场景图", "scenes", "scene"),
+        "chars": ("人物", "人物图", "角色", "角色图", "characters", "chars"),
+        "props": ("道具", "道具图", "props", "prop"),
+        "voices": ("音色", "音频", "配音", "voices", "audio"),
+    }
+    for key, names in alias_map.items():
+        exts = AUDIO_EXTS if key == "voices" else IMAGE_EXTS
+        for subname in names:
+            sub = root / subname
+            if sub.is_dir():
+                res[key].update(scan_media_input(str(sub), exts))
+    return res
 
 
 def _retry_move(src: Path, dst: Path, attempts: int = 6) -> None:
@@ -152,11 +188,35 @@ def cmd_prepare(args) -> int:
     title = args.title or source.parent.parent.name or "未命名短剧"
     version = args.version or out_dir.name or "v01"
 
-    scenes = scan_media_dir(args.scenes, IMAGE_EXTS)
-    chars = scan_media_dir(args.chars, IMAGE_EXTS)
-    props = scan_media_dir(args.props, IMAGE_EXTS)
-    voices_raw = scan_media_dir(args.voices, AUDIO_EXTS)
+    root_assets = scan_assets_root(args.assets_root)
+    scenes = {**root_assets["scenes"], **scan_media_input(args.scenes, IMAGE_EXTS)}
+    chars = {**root_assets["chars"], **scan_media_input(args.chars, IMAGE_EXTS)}
+    props = {**root_assets["props"], **scan_media_input(args.props, IMAGE_EXTS)}
+    voices_raw = {**root_assets["voices"], **scan_media_input(args.voices, AUDIO_EXTS)}
     voices = {k: {"path": v, "desc": f"{k}固定参考音频"} for k, v in voices_raw.items()}
+
+    prev_handoff = None
+    if args.prev_episode:
+        prev_p = Path(args.prev_episode).resolve()
+        if prev_p.is_dir():
+            prev_p = prev_p / "分镜.sb.json"
+        if prev_p.is_file():
+            try:
+                prev_doc = read_json_strict(prev_p)
+                prev_groups = prev_doc.get("groups") or []
+                if prev_groups:
+                    last_g = prev_groups[-1]
+                    prev_handoff = {
+                        "from_episode": (prev_doc.get("meta") or {}).get("集数", ""),
+                        "scene": last_g.get("scene", ""),
+                        "end_present": last_g.get("end_present") or last_g.get("present") or [],
+                        "props_state": last_g.get("props_state", ""),
+                        "lighting_base": last_g.get("lighting_base", ""),
+                        "ambient_sound": last_g.get("ambient_sound", ""),
+                        "end_state": last_g.get("end_state", ""),
+                    }
+            except Exception:
+                prev_handoff = None
 
     # 为剧本中开口但尚未放音频文件的角色建立占位提示
     for spk in parsed["speakers"]:
@@ -234,6 +294,7 @@ def cmd_prepare(args) -> int:
         "notes": {
             "user_requirements": [],
             "scene_grids": grid_reports,
+            "prev_episode_handoff": prev_handoff,
         },
     }
 
@@ -526,11 +587,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prep = sub.add_parser("prepare", help="解析剧本与资产，生成 分镜.sb.json 骨架与 0.01 辅助网格图")
     p_prep.add_argument("--source", required=True, help="剧本路径（.md 或 .docx）")
-    p_prep.add_argument("--scenes", default=None, help="场景图目录")
-    p_prep.add_argument("--chars", default=None, help="人物图目录")
-    p_prep.add_argument("--props", default=None, help="道具图目录")
-    p_prep.add_argument("--voices", default=None, help="角色参考音频目录")
-    p_prep.add_argument("--out", required=True, help="工作目录，如 工作/剧名/第01集/v01")
+    p_prep.add_argument("--assets-root", default=None, help="可选：全剧总资产目录（自动扫描其下 人物/场景/道具/音色 子目录）")
+    p_prep.add_argument("--scenes", default=None, help="场景图目录，或对话框单张/多张场景图路径（支持 场景名=路径,场景2=路径2）")
+    p_prep.add_argument("--chars", default=None, help="人物图目录或单张/多张人物图路径（支持 角色名=路径）")
+    p_prep.add_argument("--props", default=None, help="道具图目录或单张/多张道具图路径（支持 道具名=路径）")
+    p_prep.add_argument("--voices", default=None, help="角色参考音频目录或单条音频路径（支持 角色名=路径）")
+    p_prep.add_argument("--prev-episode", default=None, help="可选：上一集工作目录或 分镜.sb.json（跨集连戏时自动提取上集末态站位与物品）")
+    p_prep.add_argument("--out", required=True, help="工作目录，如 工作/剧名/第01集/v01 或用户指定的任意目录")
     p_prep.add_argument("--title", default=None, help="剧名")
     p_prep.add_argument("--episode", default=None, help="集数，如 第01集")
     p_prep.add_argument("--version", default=None, help="版本号，默认 v01")

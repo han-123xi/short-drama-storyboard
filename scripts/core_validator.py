@@ -680,7 +680,17 @@ def check_vo_and_single_costume_lock(rule, params, doc, unit, find: Findings):
             vo_roles.add(str(a["speaker"]))
 
     seen_base: dict[str, str] = {}
+    scene_img_cnt = 0
     for r in g.get("image_refs") or []:
+        if r.get("kind") in ("scene", "composite_scene"):
+            scene_img_cnt += 1
+            if scene_img_cnt > 1:
+                find.add_hard(
+                    "multi_scene_in_single_group",
+                    f"{where} 同一组内绑定了 {scene_img_cnt} 张场景图（极易引发两个房间串景变形）；跨空间通话请用『单主场景 + 另一方电话VO』，或拆为独立新组换场景",
+                    rule["id"], where,
+                )
+            continue
         if r.get("kind") != "character":
             continue
         cname = str(r.get("name") or "")
@@ -856,6 +866,7 @@ SEAM_START_STATE_RE = re.compile(r"开始时|开场|仍|原位|保持")
 GAZE_DIR_RE = re.compile(r"左侧|右侧|画左|画右|左上方|左下方|右上方|右下方|左前方|右前方|朝左|朝右|望向左|望向右|看向左|看向右")
 WALK_MOVE_RE = re.compile(r"迈步|穿过|大步|快步走|步入|(?<!示意她)(?<!示意他)(?<!叫她)(?<!让他)(?:走向|走近)")
 SPIN_180_RE = re.compile(r"180[度°][^，。；]{0,6}(?:转身|旋转|转回)|原地(?:猛然|迅速)?(?:转身|转过身)背对再转回")
+RAW_VIOLENCE_RE = re.compile(r"暴打|殴打|虐打|掐死|割喉|鲜血喷涌|血肉模糊|满脸是血")
 
 
 def check_first_principles_continuity_guard(rule, params, doc, unit, find: Findings):
@@ -958,6 +969,15 @@ def check_first_principles_continuity_guard(rule, params, doc, unit, find: Findi
                 find.add_hard(
                     "spin_180_forbidden",
                     f"{where} 出现 180° 原地大转身（极易导致正反面服装与左右方位错乱），请改为 45°–90° 侧转",
+                    rule["id"], where,
+                )
+
+            # 强冲突戏防平台审核误杀硬门：忠于剧本冲突，但把露骨暴力词转译为三拍电影剪辑动作
+            m_vio = RAW_VIOLENCE_RE.search(act)
+            if m_vio:
+                find.add_hard(
+                    "raw_violence_trigger",
+                    f"{where} 含有易触发平台审核拦截的直白暴力词「{m_vio.group(0)}」；请保留剧本冲突并改用『起势发力→过肩借位急偏头+<清脆物理音效>→脸颊红印/酒液滑落/残骸特写反应』三拍法",
                     rule["id"], where,
                 )
 

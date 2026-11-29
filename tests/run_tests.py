@@ -272,6 +272,20 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
             {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
         ],
     }))
+    add("bad_N12_multi_scene_in_single_group", "multi_scene_in_single_group", lambda d: d["groups"][0].update({
+        "_manual_refs": True,
+        "image_refs": [
+            {"tag": "@图片1", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "a"},
+            {"tag": "@图片2", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "b"},
+            {"tag": "@图片3", "kind": "scene", "name": "客厅", "path": "s1.png", "desc": "场景1"},
+            {"tag": "@图片4", "kind": "scene", "name": "总裁办公室", "path": "s2.png", "desc": "场景2"},
+        ],
+        "audio_refs": [
+            {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
+            {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+            {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+        ],
+    }))
     add("bad_N13_tail_clipped_speaking", "group_tail_clipped", lambda d: d["groups"][0]["shots"][2].update({"seconds": 2}))
     add("bad_N14_muddy_dark_lighting", "muddy_or_frozen_word", lambda d: d["groups"][0]["shots"][0].update({"lighting": "半边脸沉入浓重暗影，暗角压暗"}))
     add("bad_N14_frozen_statue_acting", "muddy_or_frozen_word", lambda d: d["groups"][0]["shots"][0].update({"action": "拉斐尔上身纹丝未动如同雕像看着左侧"}))
@@ -372,6 +386,9 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
     }))
     add("bad_N17_walk_with_long_speech", "walk_with_long_speech", lambda d: d["groups"][0]["shots"][0].update({
         "action": "拉斐尔大步穿过地毯走向门廊边走边质问对方",
+    }))
+    add("bad_N17_raw_violence_trigger", "raw_violence_trigger", lambda d: d["groups"][0]["shots"][0].update({
+        "action": "拉斐尔上前暴打对方致其满脸是血",
     }))
     add("bad_invented_motif_prop", "motif_prop_invented", lambda d: d["visual_design"].update({"motif_prop": "黄金怀表 — 凭空编造"}))
 
@@ -508,6 +525,34 @@ def main() -> int:
             "expected": "partial_lock_violated",
             "exit": p_lock.returncode,
             "ok": p_lock.returncode == 1 and "partial_lock_violated" in extract_hard_codes(p_lock),
+        })
+
+        # 5) 对话框单张图 + 总资产目录 + 跨集承接上集末态端到端测试
+        master_root = tmp_root / "master_assets"
+        (master_root / "人物").mkdir(parents=True)
+        shutil.copy2(char_a, master_root / "人物" / "拉斐尔.png")
+        script_md = tmp_root / "ep02.md"
+        script_md.write_text("# 第2集\n▷ 拉斐尔站在沙发旁看着她。\n拉斐尔：「Stay right here.」\n", encoding="utf-8")
+        prep_out = tmp_root / "prep_ep02"
+        p_prep = run_sb([
+            "prepare",
+            "--source", str(script_md),
+            "--assets-root", str(master_root),
+            "--scenes", f"维托里客厅={scene_p}",
+            "--prev-episode", str(lock_base),
+            "--out", str(prep_out),
+        ])
+        prep_doc = json.loads((prep_out / "分镜.sb.json").read_text(encoding="utf-8")) if (prep_out / "分镜.sb.json").is_file() else {}
+        results.append({
+            "case": "prepare_dialog_image_and_master_assets_and_prev_handoff",
+            "expected": "EXIT_0",
+            "exit": p_prep.returncode,
+            "ok": (
+                p_prep.returncode == 0
+                and "拉斐尔" in (prep_doc.get("assets", {}).get("人物") or {})
+                and "维托里客厅" in (prep_doc.get("assets", {}).get("场景") or {})
+                and bool((prep_doc.get("notes") or {}).get("prev_episode_handoff"))
+            ),
         })
 
         failed = [r for r in results if not r["ok"]]
