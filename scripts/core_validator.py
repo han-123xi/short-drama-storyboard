@@ -854,7 +854,7 @@ def check_eye_open_and_vertical_ots_guard(rule, params, doc, unit, find: Finding
 SEAM_WIDE_SCALES = {"中景", "全景", "中全景"}
 SEAM_START_STATE_RE = re.compile(r"开始时|开场|仍|原位|保持")
 GAZE_DIR_RE = re.compile(r"左侧|右侧|画左|画右|左上方|左下方|右上方|右下方|左前方|右前方|朝左|朝右|望向左|望向右|看向左|看向右")
-WALK_MOVE_RE = re.compile(r"迈步|穿过|走向|走近|走过来|大步|快步走|步入")
+WALK_MOVE_RE = re.compile(r"迈步|穿过|大步|快步走|步入|(?<!示意她)(?<!示意他)(?<!叫她)(?<!让他)(?:走向|走近)")
 SPIN_180_RE = re.compile(r"180[度°][^，。；]{0,6}(?:转身|旋转|转回)|原地(?:猛然|迅速)?(?:转身|转过身)背对再转回")
 
 
