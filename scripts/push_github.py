@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
 REPO_DIR = Path.home() / ".agents" / "skills" / "短剧分镜编译"
-REMOTE_URL = "https://github.com/han-123xi/-.git"
+REMOTE_URL = "https://github.com/han-123xi/short-drama-storyboard.git"
 
 
 def run_git(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
@@ -38,7 +38,7 @@ def main() -> int:
         print("\n[提示] 推送未完成。请在弹出的 GitHub 登录窗口完成浏览器授权后再试一次。")
         return proc.returncode
 
-    print("\n[成功] 已成功推送到 https://github.com/han-123xi/- ！")
+    print("\n[成功] 已成功推送到 https://github.com/han-123xi/short-drama-storyboard ！")
     print("您的 GitHub 凭据已存入 Windows 凭据管理器，后续 AI 更新将自动静默推送。")
     return 0
 
