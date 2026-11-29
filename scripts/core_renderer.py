@@ -398,10 +398,14 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
 
         silent_clause = ""
         if q_parts and any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or [])):
-            shot_onscreen = shot.get("onscreen") or [e.get("name") for e in (group.get("present") or [])]
-            others = [c for c in shot_onscreen if c and c not in speaking_in_shot]
-            if others or onscreen_total > 1:
-                silent_clause = " 未开口人物双唇自然轻合，保持真实呼吸、自然眨眼与生动的眼神倾听微反应。"
+            explicit_onscreen = shot.get("onscreen")
+            if explicit_onscreen:
+                others = [c for c in explicit_onscreen if c and c not in speaking_in_shot]
+                need_silent = bool(others)
+            else:
+                need_silent = onscreen_total > 1
+            if need_silent:
+                silent_clause = " 同画面未开口人物双唇自然轻合，保持真实呼吸、自然眨眼与生动的眼神倾听微反应。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
@@ -423,6 +427,13 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     extra_negs = [str(x).strip() for x in (group.get("extra_exclusions") or []) if str(x).strip()]
     extra_neg_clause = f" 额外排除：{'、'.join(extra_negs)}。" if extra_negs else ""
 
+    has_any_quote = any(bool(s.get("quotes")) for s in (group.get("shots") or []))
+    voice_consistency = (
+        "说话人与参考音频一一对应，未开口人物自然闭口聆听；"
+        if has_any_quote
+        else "本组全程无台词无旁白，在场人物双唇自然轻合不开口说话；"
+    )
+
     mapping = {
         "生成目标": str(group.get("goal") or "").strip(),
         "参考素材职责列表": "\n".join(duty_lines),
@@ -430,6 +441,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         "事件脚本列表": "\n".join(shot_lines),
         "电影质感底座": str(params.get("电影质感底座") or "").rstrip("。 ") + "。",
         "额外风格说明": extra_style,
+        "人声一致说明": voice_consistency,
         "额外排除说明": extra_neg_clause,
     }
     return UnicodeTemplate(tpl_text).substitute(mapping).strip()
