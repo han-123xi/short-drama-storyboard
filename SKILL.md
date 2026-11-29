@@ -69,5 +69,6 @@ python "{根目录}/scripts/sb.py" publish --dir "<工作目录>" --out "<用户
   - 仅当用户未指定特定输出文件夹时，才默认输出到当前工作区下的 `产出/<剧名>/<第XX集>/v01`。
 - 校验 M 层全绿 + `审片记录.json` 为 `PASS` 且哈希与当前稿严格一致后，原子输出**唯一交付文档 `分镜.md`**（内含全集视觉卡、每组按出场序排列的上传清单、每组独立可一键复制的纯净 Seedance 2.5 直投代码块、以及底部折叠的锚点与审片记录）及配套 `调度图/<场景>.png`，不再拆分为多个零散文本文件。
 
-## 三、规则维护红线
-平时做分镜严禁修改 `{根目录}/references/rules.json`。仅当用户明确下达“修改规则”指令时，方可编辑并通过 `git diff` 与 `python "{根目录}/tests/run_tests.py"` 回归测试验收。
+## 三、规则维护与 GitHub 同步红线
+1. 平时做分镜严禁修改 `{根目录}/references/rules.json`。仅当用户明确下达“修改规则/固化进去”指令时，方可编辑并通过 `git diff` 与 `python "{根目录}/tests/run_tests.py"` 回归测试验收。
+2. **GitHub 自动同步铁律**：每次本技能库有任何规则、脚本、模板或文档更新并通过 `run_tests.py` 后，必须立即执行 `git add -A && git commit` 并推送到用户的 GitHub 远程仓库（`git push origin HEAD`），同时重新打包最新离线安装包，确保 GitHub 与本地始终 100% 同步。
