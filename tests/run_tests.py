@@ -306,6 +306,16 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
             ],
         }),
     ))
+    add("bad_N16_rack_focus_closed_eye", "rack_focus_closed_eye_risk", lambda d: d["groups"][0]["shots"][0].update({
+        "camera_move": "移焦：前景茶几腕表由实变虚，后方拉斐尔面部由虚变实",
+        "action": "拉斐尔垂眸瞥了一眼腕表随后开口质问",
+    }))
+    add("bad_N16_vertical_ots_proximity_jump", "vertical_ots_proximity_jump", lambda d: d["groups"][0]["shots"][0].update({
+        "scale": "特写",
+        "angle": "平视微俯过肩机位",
+        "composition": "右侧前景带拉斐尔肩颈虚化影，焦点锁在左侧瑟琳娜眉眼",
+        "action": "瑟琳娜抬起下巴直视对方平稳开口",
+    }))
     add("bad_invented_motif_prop", "motif_prop_invented", lambda d: d["visual_design"].update({"motif_prop": "黄金怀表 — 凭空编造"}))
 
     return cases

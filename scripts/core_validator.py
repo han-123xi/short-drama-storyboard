@@ -807,6 +807,50 @@ def check_cross_group_handoff_and_props(rule, params, doc, unit, find: Findings)
                 )
 
 
+EYE_DOWN_RE = re.compile(r"垂眸|闭目|合眼|眼帘低垂|低垂眼眸|垂下眼帘")
+EYE_OPEN_RE = re.compile(r"睁眼|睁开|双眸睁开|双眼睁开|清亮双眼|明眸直视")
+PROXIMITY_CUE_RE = re.compile(
+    r"靠近|贴近|俯身|近在咫尺|拉近|吻|拥抱|相拥|抱坐|抵住|扣住|扣腕|手腕|揽腰|领口|袖口|呼吸距离|半步之内"
+)
+
+
+def check_eye_open_and_vertical_ots_guard(rule, params, doc, unit, find: Findings):
+    """N-16：实测防闭眼念词 + 9:16 竖屏未贴近前禁窄框过肩贴脸硬门。"""
+    where = unit_label(unit)
+    shot = unit["shot"]
+    group = unit["group"]
+    act = str(shot.get("action") or "")
+    comp = str(shot.get("composition") or "")
+    angle = str(shot.get("angle") or "")
+    scale = str(shot.get("scale") or "")
+    move = str(shot.get("camera_move") or "")
+
+    # 1) 移焦至面部且含开口对白：禁写「垂眸/闭目」且未明写睁眼
+    has_rack_focus = ("移焦" in move) or ("移焦" in comp)
+    has_spoken = any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or []))
+    if has_rack_focus and has_spoken and EYE_DOWN_RE.search(act) and not EYE_OPEN_RE.search(act):
+        find.add_hard(
+            "rack_focus_closed_eye_risk",
+            f"{where} 移焦落到面部且含开口对白，但动作写了「垂眸/闭目」且未明写睁眼（实测极易演成闭眼念词），请改为明确睁开双眼直视目标",
+            rule["id"], where,
+        )
+
+    # 2) 9:16 竖屏非贴近戏份：禁在近景/特写过肩框硬塞对方头肩侧脸，防强行拉成脸贴脸
+    ruleset = doc.get("_ruleset_cache") or {}
+    eff = core_renderer.effective_params(ruleset, doc)
+    if eff.get("画面比例") == "9:16":
+        is_tight = scale in ("特写", "近景")
+        is_ots = ("过肩" in angle) or ("过肩" in comp)
+        is_intimate_recipe = str(group.get("recipe") or "") == "亲密暧昧"
+        has_close_cue = bool(PROXIMITY_CUE_RE.search(f"{act} {comp}"))
+        if is_tight and is_ots and not is_intimate_recipe and not has_close_cue:
+            find.add_hard(
+                "vertical_ots_proximity_jump",
+                f"{where} 9:16 竖屏在未发生肢体贴近前使用了「{scale}+过肩」窄框（实测模型会强行把两人物理拉成脸贴脸）；请改为干净单人{scale}并写明保持一臂距离，或仅在「中景」使用过肩纵深",
+                rule["id"], where,
+            )
+
+
 def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
     """美学结构与防编造检查（软提示单调构图，硬拦私造母题道具与非法配方名）。"""
     params = core_renderer.effective_params(ruleset, doc)
@@ -887,6 +931,7 @@ CHECKS = {
     "group_tail_breathing": check_group_tail_breathing,
     "clarity_and_vitality_guard": check_clarity_and_vitality_guard,
     "cross_group_handoff_and_props": check_cross_group_handoff_and_props,
+    "eye_open_and_vertical_ots_guard": check_eye_open_and_vertical_ots_guard,
 }
 
 
