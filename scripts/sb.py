@@ -4,7 +4,7 @@
 子命令：
   prepare        读取 .md/.docx 剧本与资产目录 -> 抽取100%台词与△动作 -> 测算时长下界 -> 出0.01网格图 -> 生成 分镜.sb.json
   crop-portrait  从横版角色设定板切出干净无字单人正视图（供同组 >5 人时稳定绑定）
-  build          自动归一化 -> 局部返修保护锁检查 -> 37条M层机器硬门 -> 生成 .build_staging 预览与《审片焦点包.md》
+  build          自动归一化 -> 局部返修保护锁检查 -> 41条M层机器硬门 -> 生成 .build_staging 预览与《审片焦点包.md》
   publish        复验M层全绿 + 核验《审片记录.json》通过且SHA-256与当前草稿一致 -> 原子输出单一《分镜.md》（内嵌全部组直投提示词代码块与上传序）及调度图
 """
 from __future__ import annotations
@@ -184,7 +184,7 @@ def cmd_prepare(args) -> int:
             "source_path": str(source),
             "source_sha256": sha256_file(source),
             "created_at": now_iso(),
-            "compiler_version": "1.0.0",
+            "compiler_version": "1.4.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
         "params": {
@@ -205,10 +205,12 @@ def cmd_prepare(args) -> int:
             "arc": "",
             "motif_prop": "",
             "scene_lights": "",
+            "scene_ambient": {sname: "" for sname in scenes},
         },
         "assets": {
             "人物": chars,
             "单人切图": {},
+            "角色外观锚点": {spk: "" for spk in parsed["speakers"] if spk not in vo_speakers and spk not in chars},
             "音色": voices,
             "场景": scenes,
             "道具": props,
@@ -242,7 +244,7 @@ def cmd_prepare(args) -> int:
         )
     if doc["cost"]["long_lines_over_4s"]:
         alerts.append(
-            f"【超4秒长句提示】以下台词按标准语速超过 4.0 秒：{doc['cost']['long_lines_over_4s']}，拆镜时请在自然逗号/气口拆成前后两半接入相邻两镜，严禁重复整句。"
+            f"【超4.2秒长句提示】以下台词按标准语速超过 4.2 秒（10词及以上）：{doc['cost']['long_lines_over_4s']}，拆镜时请在自然逗号/气口拆成前后两半接入相邻两镜且前半句标注陈述平抑语调，严禁重复整句。"
         )
 
     print(json.dumps({

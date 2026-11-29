@@ -78,9 +78,30 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
     prop_assets = assets.get("道具") or {}
     vo_roles = set(doc.get("vo_characters") or [])
     positions = doc.get("positions") or {}
+    vd = doc.get("visual_design") or {}
+    scene_amb_map = vd.get("scene_ambient") if isinstance(vd.get("scene_ambient"), dict) else {}
+    first_scene_light: dict[str, str] = {}
+    first_scene_amb: dict[str, str] = {}
 
     for gi, group in enumerate(doc.get("groups") or [], 1):
         group["n"] = gi
+        if not group.get("is_flashback"):
+            skey = str(group.get("scene") or "").strip()
+            if skey:
+                cur_light = str(group.get("lighting_base") or "").strip()
+                if cur_light:
+                    first_scene_light.setdefault(skey, cur_light)
+                elif skey in first_scene_light and not group.get("lighting_changed"):
+                    group["lighting_base"] = first_scene_light[skey]
+
+                cur_amb = str(group.get("ambient_sound") or "").strip()
+                if cur_amb:
+                    first_scene_amb.setdefault(skey, cur_amb)
+                elif skey in first_scene_amb:
+                    group["ambient_sound"] = first_scene_amb[skey]
+                elif str(scene_amb_map.get(skey) or "").strip():
+                    group["ambient_sound"] = str(scene_amb_map[skey]).strip()
+                    first_scene_amb.setdefault(skey, group["ambient_sound"])
         cursor = 0
         first_onscreen_order: list[str] = []
         first_voice_order: list[str] = []
@@ -610,7 +631,7 @@ def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str
         for w in soft_warnings:
             lines.append(f"- `{w.get('rule')}` [{w.get('where')}]：{w.get('message')}")
     else:
-        lines.append("- 无软提示告警（M 层 37 项硬门已全部通过）。")
+        lines.append("- 无软提示告警（M 层 41 项硬门已全部通过）。")
     lines += [
         "",
         "## 审片操作要求",

@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0",
-  "ruleset_id": "short-drama-sb-v1",
+  "version": "1.4.0",
+  "ruleset_id": "short-drama-sb-v1.4",
   "project": "短剧分镜编译 · Seedance 2.5 一次成片规则集",
-  "updated_at": "2026-11-27",
+  "updated_at": "2026-11-29",
   "params": {
     "默认风格": "short-drama-real",
     "画面比例": "9:16",
