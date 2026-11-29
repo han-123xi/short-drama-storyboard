@@ -328,10 +328,12 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             "关键道具外观参考" + "、".join(f"{p['name']}（{p['tag']}）" for p in prop_refs) + "。"
             if prop_refs else ""
         )
+        props_ledger = str(group.get("props_state") or "").strip()
+        props_ledger_clause = f"物品摆放锁定：{_clean_for_direct(props_ledger, positions).rstrip('。')}。" if props_ledger else ""
         height_clause = f" {heights.rstrip('。')}。" if heights else ""
         spatial_text = (
             f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
-            f"{'；'.join(person_clauses)}。{height_clause}"
+            f"{'；'.join(person_clauses)}。{props_ledger_clause}{height_clause}"
         ).strip()
 
     shot_lines = []
@@ -372,7 +374,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             shot_onscreen = shot.get("onscreen") or [e.get("name") for e in (group.get("present") or [])]
             others = [c for c in shot_onscreen if c and c not in speaking_in_shot]
             if others or onscreen_total > 1:
-                silent_clause = " 其余在场人物双唇自然闭合，仅以眼神与微表情回应。"
+                silent_clause = " 未开口人物双唇自然轻合，保持真实呼吸、自然眨眼与生动的眼神倾听微反应。"
 
         sfx = str(shot.get("sfx") or "").strip()
         sfx_clause = f" 环境动作音：{sfx.rstrip('。')}。" if sfx else ""

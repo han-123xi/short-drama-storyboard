@@ -203,7 +203,7 @@ def parse_script(lines: list[str], target_lang: str, standard_rates: dict, post_
                 "rate": eff_rate,
                 "units": count_units(clean_text, effective_lang),
                 "seconds": sec,
-                "over_4s": sec > 4.0,
+                "over_4s": sec > 4.2,
                 "source_line": lineno,
             })
             if speaker not in speakers_seen:

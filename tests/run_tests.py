@@ -59,7 +59,7 @@ def make_baseline_doc(scene_img: str, char_a: str, char_b: str) -> dict:
         },
         "vo_characters": ["卢卡"],
         "source_items": [
-            {"id": "S01", "speaker": "拉斐尔", "voice_type": "对白", "text": "Three years, and you still ask every day.", "language": "en", "rate": 2.2, "seconds": 3.64},
+            {"id": "S01", "speaker": "拉斐尔", "voice_type": "对白", "text": "Three years, and you still ask me every day.", "language": "en", "rate": 2.2, "seconds": 4.09},
             {"id": "S02", "speaker": "瑟琳娜", "voice_type": "OS", "text": "I never had a choice.", "language": "en", "rate": 2.2, "seconds": 2.27},
             {"id": "S03", "speaker": "卢卡", "voice_type": "VO", "text": "Boss, the invitations arrived.", "language": "en", "rate": 2.2, "seconds": 1.82},
         ],
@@ -83,7 +83,8 @@ def make_baseline_doc(scene_img: str, char_a: str, char_b: str) -> dict:
                 "recipe_reason": "建立拉斐尔坐姿控场与瑟琳娜受审感",
                 "goal": "拉斐尔摘下腕表质问晚归的瑟琳娜，电话响起打断对峙，气氛骤然收紧",
                 "camera_lock": "机位固定在客厅入口内侧齐胸高度，始终保持拉斐尔在画面右侧、瑟琳娜在画面左侧，全组不越轴换边",
-                "lighting_base": "左侧壁炉暖光斜切面部，右后方落地窗透入冷蓝夜色",
+                "lighting_base": "左侧壁炉与台灯充足暖光打亮人物面部与眼神光，右后方落地窗透入清透冷蓝夜色",
+                "props_state": "金属腕表摘下后固定在木茶几桌面不动，手机扣放在茶几边缘随后拿在拉斐尔右手",
                 "present": [
                     {"name": "拉斐尔", "pos": "P1", "screen_side": "画面右侧", "posture": "深坐沙发", "facing": "面朝左", "holding": "左手摘腕表置茶几"},
                     {"name": "瑟琳娜", "pos": "P2", "screen_side": "画面左侧", "posture": "站立", "facing": "面朝右", "holding": "右手握手机（屏幕朝下）"},
@@ -96,7 +97,7 @@ def make_baseline_doc(scene_img: str, char_a: str, char_b: str) -> dict:
                         "angle": "微仰机位",
                         "lens": "35mm浅景深",
                         "composition": "前景虚化带过茶几玻璃边缘，拉斐尔占据画面右侧三分之二",
-                        "lighting": "侧上方壁灯暖光勾出拉斐尔半脸伦勃朗三角光，背光侧沉入暗部",
+                        "lighting": "侧上方壁灯充足暖光打亮拉斐尔立体轮廓与清晰眼神光",
                         "camera_move": "镜头极缓慢向拉斐尔推近",
                         "onscreen": ["拉斐尔", "瑟琳娜"],
                         "action_refs": ["A01"],
@@ -265,6 +266,39 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
         ],
     }))
     add("bad_N13_tail_clipped_speaking", "group_tail_clipped", lambda d: d["groups"][0]["shots"][2].update({"seconds": 2}))
+    add("bad_N14_muddy_dark_lighting", "muddy_or_frozen_word", lambda d: d["groups"][0]["shots"][0].update({"lighting": "半边脸沉入浓重暗影，暗角压暗"}))
+    add("bad_N14_frozen_statue_acting", "muddy_or_frozen_word", lambda d: d["groups"][0]["shots"][0].update({"action": "拉斐尔上身纹丝未动如同雕像看着左侧"}))
+    add("bad_N15_props_state_missing", "props_state_missing", lambda d: d["groups"][0].update({"props_state": ""}))
+    add("bad_N15_handoff_pos_teleported", "handoff_position_teleported", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "承接上组末态",
+            "present": [
+                {"name": "拉斐尔", "pos": "P2", "screen_side": "画面右侧", "posture": "深坐", "facing": "朝左", "holding": "无"},
+                {"name": "瑟琳娜", "pos": "P2", "screen_side": "画面左侧", "posture": "站立", "facing": "朝右", "holding": "无"},
+            ],
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
+    add("bad_N15_handoff_side_flipped", "handoff_side_flipped", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "承接上组末态",
+            "present": [
+                {"name": "拉斐尔", "pos": "P1", "screen_side": "画面左侧", "posture": "深坐", "facing": "朝右", "holding": "无"},
+                {"name": "瑟琳娜", "pos": "P2", "screen_side": "画面右侧", "posture": "站立", "facing": "朝左", "holding": "无"},
+            ],
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
     add("bad_invented_motif_prop", "motif_prop_invented", lambda d: d["visual_design"].update({"motif_prop": "黄金怀表 — 凭空编造"}))
 
     return cases
@@ -338,6 +372,7 @@ def main() -> int:
         }
         (good_dir / "审片记录.json").write_text(json.dumps(valid_audit, ensure_ascii=False, indent=2), encoding="utf-8")
         p_ok_pub = run_sb(["publish", "--dir", str(good_dir), "--out", str(out_dir)])
+        md_body = (out_dir / "分镜.md").read_text(encoding="utf-8") if (out_dir / "分镜.md").is_file() else ""
         results.append({
             "case": "publish_succeeds_with_matching_audit",
             "expected": "EXIT_0",
@@ -345,6 +380,7 @@ def main() -> int:
             "ok": (
                 p_ok_pub.returncode == 0
                 and (out_dir / "分镜.md").is_file()
+                and md_body.count("低频悬疑氛围铺底音") >= 2
                 and not (out_dir / "直投").exists()
                 and not (out_dir / "审阅稿.md").exists()
                 and not (out_dir / "检查结果.json").exists()
@@ -377,6 +413,7 @@ def main() -> int:
         g2["shots"][1]["quotes"] = []
         g2["shots"][2]["quotes"] = []
         d2["groups"].append(g2)
+        d2["groups"][1]["transition_note"] = "承接第1组末态，两人位置与茶几腕表保持不变"
         (lock_base / "分镜.sb.json").write_text(json.dumps(d2, ensure_ascii=False, indent=2), encoding="utf-8")
         d2_mod = copy.deepcopy(d2)
         d2_mod["groups"][0]["goal"] = "偷偷改动了受保护的第1组生成目标文字内容"

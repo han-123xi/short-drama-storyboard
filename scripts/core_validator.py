@@ -36,7 +36,7 @@ WEAR_COLOR_RE = re.compile(
     r"(?:酒红|藏青|香槟|卡其|红|蓝|绿|黄|紫|灰|棕|黑|白|粉|橙|青|金|银|米|驼)(?:色)?"
     r"[^，。；\s]{0,5}?(?:西装|外套|衬衫|裙|裤|大衣|领带|夹克|马甲|睡衣|毛衣|风衣|制服|长裙|短裙|礼裙|鞋)"
 )
-WEAR_QUALIFY_RE = re.compile(r"沿用|参照|依据|人物图|设定图|定妆|按图|原图")
+WEAR_QUALIFY_RE = re.compile(r"沿用|参照|依据|人物图|设定图|定妆|按图|原图|同款|既有")
 LIGHT_CTX_RE = re.compile(r"色温|灯光|光源|窗光|主光|日光|壁灯|吊灯|暖光|冷光")
 
 INTERNAL_LEAK_RE = re.compile(
@@ -265,10 +265,14 @@ def check_voice_limit(rule, params, doc, unit, find: Findings):
         return
     if isinstance(vsec, (int, float)):
         cap = float(params["max"])
+        shot_sec = float(shot.get("seconds", 0))
+        # 实测 Seedance 2.5 对 9 词英文短句（按 2.2 词/秒估算 4.09s）实际朗读仅约 2.5s；
+        # 允许 4 秒满格单镜容纳 ≤ 4.2s 的完整短句，避免硬拆半句诱发疑问上扬语调。
+        allowed_in_shot = cap if abs(shot_sec - 4.0) < 1e-9 else shot_sec
         if float(vsec) > cap + 1e-9:
-            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过单镜上限 {fmt_num(cap)} 秒（请在自然气口拆为前后两镜接力）", rule["id"], where)
-        if float(vsec) > float(shot.get("seconds", 0)) + 1e-9:
-            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过镜长 {fmt_num(shot.get('seconds'))} 秒", rule["id"], where)
+            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过单镜上限 {fmt_num(cap)} 秒（请在自然气口拆为前后两镜接力，前半句标注陈述平抑语调）", rule["id"], where)
+        elif float(vsec) > allowed_in_shot + 1e-9:
+            find.add_hard("voice_overflow", f"{where} 台词语音 {fmt_num(vsec)} 秒超过当前镜长 {fmt_num(shot_sec)} 秒", rule["id"], where)
 
 
 def check_quote_anchor(rule, params, doc, unit, find: Findings):
@@ -673,7 +677,7 @@ def check_vo_and_single_costume_lock(rule, params, doc, unit, find: Findings):
 
 
 def check_group_tail_breathing(rule, params, doc, unit, find: Findings):
-    """N-13：组尾剪辑气口——最后一镜若含台词，必须至少留 0.8s 余量，严禁卡在最后一秒断句。"""
+    """N-13：组尾剪辑气口——最后一镜若含台词，必须至少留 1.0s 余量，严禁卡在最后一秒断句。"""
     where = unit_label(unit)
     shots = unit["group"].get("shots") or []
     if not shots:
@@ -682,12 +686,109 @@ def check_group_tail_breathing(rule, params, doc, unit, find: Findings):
     vsec = last.get("voice_seconds")
     if isinstance(vsec, (int, float)) and float(vsec) > 0:
         remain = float(last.get("seconds", 0)) - float(vsec)
-        if remain < float(params.get("min_tail", 0.8)) - 1e-9:
+        if remain < float(params.get("min_tail", 1.0)) - 1e-9:
             find.add_hard(
                 "group_tail_clipped",
-                f"{where} 末镜（S{last.get('n')}）镜长 {last.get('seconds')}s 但台词占 {fmt_num(vsec)}s，末尾不足 {params.get('min_tail')}s 闭口收尾气口（请加 1s 或补 1 秒无台词收尾反应镜）",
+                f"{where} 末镜（S{last.get('n')}）镜长 {last.get('seconds')}s 但台词占 {fmt_num(vsec)}s，末尾不足 {params.get('min_tail')}s 收尾气口（请加 1s 或补 1–2 秒反应收尾镜）",
                 rule["id"], f"{where}S{last.get('n')}",
             )
+
+
+def check_clarity_and_vitality_guard(rule, params, doc, unit, find: Findings):
+    """N-14：防画面昏暗发闷与防演员木头人冻结。"""
+    where = unit_label(unit)
+    shot = unit["shot"]
+    group = unit["group"]
+    blob = " ".join([
+        str(shot.get("lighting") or ""),
+        str(shot.get("action") or ""),
+        str(shot.get("composition") or ""),
+        str(group.get("lighting_base") or "") if int(shot.get("n", 1)) == 1 else "",
+    ])
+    for bad in (params.get("forbidden") or []):
+        if bad and bad in blob:
+            find.add_hard(
+                "muddy_or_frozen_word",
+                f"{where} 出现易导致画面灰暗或演员僵硬的禁词「{bad}」，请改为通透立体受光与鲜活自然微反应",
+                rule["id"], where,
+            )
+
+
+def check_cross_group_handoff_and_props(rule, params, doc, unit, find: Findings):
+    """N-15：物品位置防穿帮账本 + 同场景上下分组站位/左右方位 100% 硬衔接校验。"""
+    groups = doc.get("groups") or []
+    for g in groups:
+        gl = f"G{g.get('n')}"
+        if not g.get("is_flashback"):
+            ps = str(g.get("props_state") or "").strip()
+            if len(ps) < 6:
+                find.add_hard(
+                    "props_state_missing",
+                    f"{gl} 缺少「物品摆放账本」（props_state），必须写明本组桌面/柜面/手持物品的固定位置以防穿帮乱窜",
+                    rule["id"], gl,
+                )
+
+    for prev_g, next_g in zip(groups, groups[1:]):
+        if prev_g.get("is_flashback") or next_g.get("is_flashback"):
+            continue
+        if str(prev_g.get("scene") or "") != str(next_g.get("scene") or ""):
+            continue
+        if next_g.get("time_jump"):
+            continue
+
+        pair_lbl = f"G{prev_g.get('n')}->G{next_g.get('n')}"
+        if not str(next_g.get("transition_note") or "").strip():
+            find.add_hard(
+                "handoff_note_missing",
+                f"{pair_lbl} 同场景连续换组缺少 transition_note（承接上组末态说明）",
+                rule["id"], pair_lbl,
+            )
+
+        prev_end_list = prev_g.get("end_present") or prev_g.get("present") or []
+        # 剔除在上一组已经明确 exit_shot 离场的角色
+        prev_exited = {str(e["name"]) for e in (prev_g.get("present") or []) if isinstance(e, dict) and e.get("exit_shot")}
+        prev_end = {
+            str(e["name"]): e
+            for e in prev_end_list
+            if isinstance(e, dict) and e.get("name") and str(e["name"]) not in prev_exited
+        }
+
+        next_start_all = {
+            str(e["name"]): e
+            for e in (next_g.get("present") or [])
+            if isinstance(e, dict) and e.get("name")
+        }
+        # 下一组并非中途才进门（即开场第1镜就在场）的人物
+        next_at_open = {
+            k: v for k, v in next_start_all.items()
+            if not v.get("enter_shot") or int(v.get("enter_shot", 1)) <= 1
+        }
+
+        for cname, p_entry in prev_end.items():
+            if cname not in next_at_open:
+                find.add_hard(
+                    "handoff_character_dropped",
+                    f"{pair_lbl} 角色「{cname}」在 G{prev_g.get('n')} 结尾仍在场，但在 G{next_g.get('n')} 开场无故消失",
+                    rule["id"], pair_lbl,
+                )
+                continue
+            n_entry = next_at_open[cname]
+            p_pos = str(p_entry.get("pos") or "").strip()
+            n_pos = str(n_entry.get("pos") or "").strip()
+            if p_pos and n_pos and p_pos != n_pos:
+                find.add_hard(
+                    "handoff_position_teleported",
+                    f"{pair_lbl} 角色「{cname}」发生跨组站位瞬移：G{prev_g.get('n')} 末态在 {p_pos}，G{next_g.get('n')} 开场却跳到了 {n_pos}（位移必须在镜头内拍出走位过程）",
+                    rule["id"], pair_lbl,
+                )
+            p_side = str(p_entry.get("screen_side") or "").strip()
+            n_side = str(n_entry.get("screen_side") or "").strip()
+            if p_side and n_side and p_side != n_side:
+                find.add_hard(
+                    "handoff_side_flipped",
+                    f"{pair_lbl} 角色「{cname}」发生跨组左右翻转：G{prev_g.get('n')} 末态在「{p_side}」，G{next_g.get('n')} 开场却变成「{n_side}」",
+                    rule["id"], pair_lbl,
+                )
 
 
 def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
@@ -768,6 +869,8 @@ CHECKS = {
     "flashback_isolation": check_flashback_isolation,
     "vo_and_single_costume_lock": check_vo_and_single_costume_lock,
     "group_tail_breathing": check_group_tail_breathing,
+    "clarity_and_vitality_guard": check_clarity_and_vitality_guard,
+    "cross_group_handoff_and_props": check_cross_group_handoff_and_props,
 }
 
 
