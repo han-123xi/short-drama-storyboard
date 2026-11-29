@@ -424,6 +424,11 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     elif group.get("lighting_base"):
         extra_style = f" 实景主光源：{str(group['lighting_base']).rstrip('。')}。"
 
+    vd = doc.get("visual_design") or {}
+    scene_amb_map = vd.get("scene_ambient") if isinstance(vd.get("scene_ambient"), dict) else {}
+    amb_raw = str(group.get("ambient_sound") or scene_amb_map.get(str(group.get("scene") or "")) or "").strip()
+    ambient_clause = f" 统一环境底音：{amb_raw.rstrip('。')}。" if amb_raw else ""
+
     extra_negs = [str(x).strip() for x in (group.get("extra_exclusions") or []) if str(x).strip()]
     extra_neg_clause = f" 额外排除：{'、'.join(extra_negs)}。" if extra_negs else ""
 
@@ -441,6 +446,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         "事件脚本列表": "\n".join(shot_lines),
         "电影质感底座": str(params.get("电影质感底座") or "").rstrip("。 ") + "。",
         "额外风格说明": extra_style,
+        "统一环境底音": ambient_clause,
         "人声一致说明": voice_consistency,
         "额外排除说明": extra_neg_clause,
     }

@@ -316,6 +316,63 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
         "composition": "右侧前景带拉斐尔肩颈虚化影，焦点锁在左侧瑟琳娜眉眼",
         "action": "瑟琳娜抬起下巴直视对方平稳开口",
     }))
+    add("bad_N17_seam_medium_to_medium", "seam_medium_to_medium_jump", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"][0]["shots"][2].update({"scale": "中景"}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "两人保持原位对峙",
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"scale": "中景", "action": "开始时拉斐尔仍靠坐沙发原位", "action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"scale": "近景", "action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
+    add("bad_N17_seam_missing_start_state", "seam_missing_start_state", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "两人保持原位对峙",
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"scale": "特写", "action": "拉斐尔突然伸手拍了一下茶几发问", "action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
+    add("bad_N17_same_scene_lighting_drift", "same_scene_lighting_drift", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "两人保持原位对峙",
+            "lighting_base": "柔和自然室内光线",
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"scale": "特写", "action": "开始时拉斐尔仍在原位开口", "action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
+    add("bad_N17_same_scene_ambient_drift", "same_scene_ambient_drift", lambda d: (
+        d["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay here.", "language": "en", "rate": 2.2, "seconds": 0.91}),
+        d["groups"][0].update({"ambient_sound": "极轻窗外细雨白噪环境底音"}),
+        d["groups"].append(copy.deepcopy(d["groups"][0]) | {
+            "n": 2,
+            "transition_note": "两人保持原位对峙",
+            "ambient_sound": "完全静音无任何环境底音",
+            "shots": [
+                copy.deepcopy(d["groups"][0]["shots"][0]) | {"scale": "特写", "action": "开始时拉斐尔仍在原位开口", "action_refs": [], "quotes": [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "平静"}]},
+                copy.deepcopy(d["groups"][0]["shots"][2]) | {"action_refs": [], "quotes": []},
+            ],
+        }),
+    ))
+    add("bad_N17_solo_closeup_missing_eyeline", "solo_closeup_missing_eyeline", lambda d: d["groups"][0]["shots"][0].update({
+        "scale": "近景",
+        "onscreen": ["拉斐尔"],
+        "composition": "单人近景居中构图，焦点清晰锁住面部",
+        "action": "拉斐尔神态平静开口说话",
+    }))
+    add("bad_N17_walk_with_long_speech", "walk_with_long_speech", lambda d: d["groups"][0]["shots"][0].update({
+        "action": "拉斐尔大步穿过地毯走向门廊边走边质问对方",
+    }))
     add("bad_invented_motif_prop", "motif_prop_invented", lambda d: d["visual_design"].update({"motif_prop": "黄金怀表 — 凭空编造"}))
 
     return cases
@@ -402,6 +459,8 @@ def main() -> int:
                 and "不采用图中无关人物" in md_body
                 and "使用英语说：{Three years, and you still ask me every day.}" in md_body
                 and "音效：<金属表扣轻碰茶几玻璃声>" in md_body
+                and "人物不直视镜头" in md_body
+                and "多余背包、挎包或杂物" in md_body
                 and not (out_dir / "直投").exists()
                 and not (out_dir / "审阅稿.md").exists()
                 and not (out_dir / "检查结果.json").exists()
@@ -430,6 +489,7 @@ def main() -> int:
         g2 = copy.deepcopy(d2["groups"][0])
         g2["n"] = 2
         d2["source_items"].append({"id": "S04", "speaker": "拉斐尔", "voice_type": "对白", "text": "Stay right here.", "language": "en", "rate": 2.2, "seconds": 1.36})
+        g2["shots"][0]["action"] = "开始时拉斐尔仍在沙发原位，缓缓抬眼望向左侧开口"
         g2["shots"][0]["quotes"] = [{"source_id": "S04", "speaker": "拉斐尔", "emotion": "克制"}]
         g2["shots"][1]["quotes"] = []
         g2["shots"][2]["quotes"] = []

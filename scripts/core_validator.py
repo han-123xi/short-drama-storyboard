@@ -851,6 +851,117 @@ def check_eye_open_and_vertical_ots_guard(rule, params, doc, unit, find: Finding
             )
 
 
+SEAM_WIDE_SCALES = {"中景", "全景", "中全景"}
+SEAM_START_STATE_RE = re.compile(r"开始时|开场|仍|原位|保持")
+GAZE_DIR_RE = re.compile(r"左侧|右侧|画左|画右|左上方|左下方|右上方|右下方|左前方|右前方|朝左|朝右|望向左|望向右|看向左|看向右")
+WALK_MOVE_RE = re.compile(r"迈步|穿过|走向|走近|走过来|大步|快步走|步入")
+SPIN_180_RE = re.compile(r"180[度°][^，。；]{0,6}(?:转身|旋转|转回)|原地(?:猛然|迅速)?(?:转身|转过身)背对再转回")
+
+
+def check_first_principles_continuity_guard(rule, params, doc, unit, find: Findings):
+    """N-17：第一性原理无尾帧跨组连续性硬门（换组切点跳切、首镜静态起点、同场景一致光源/底音、单人近景视线方向、单镜单任务与组头缓冲）。"""
+    groups = doc.get("groups") or []
+
+    # 1. 同场景相邻组连续性（无尾帧并行生成核心）
+    for prev_g, next_g in zip(groups, groups[1:]):
+        if prev_g.get("is_flashback") or next_g.get("is_flashback"):
+            continue
+        if str(prev_g.get("scene") or "") != str(next_g.get("scene") or ""):
+            continue
+        if next_g.get("time_jump"):
+            continue
+
+        pair_lbl = f"G{prev_g.get('n')}->G{next_g.get('n')}"
+        prev_shots = prev_g.get("shots") or []
+        next_shots = next_g.get("shots") or []
+        if prev_shots and next_shots:
+            p_last = prev_shots[-1]
+            n_first = next_shots[0]
+            p_multi_wide = (str(p_last.get("scale") or "") in SEAM_WIDE_SCALES) and (len(p_last.get("onscreen") or []) >= 2)
+            n_multi_wide = (str(n_first.get("scale") or "") in SEAM_WIDE_SCALES) and (len(n_first.get("onscreen") or []) >= 2)
+            if p_multi_wide and n_multi_wide:
+                find.add_hard(
+                    "seam_medium_to_medium_jump",
+                    f"{pair_lbl} 同场景换组交界处严禁多人中全景硬接多人中全景（并行生成必显站位微差跳变），请将 G{next_g.get('n')}S1 改为局部动作/道具特写或干净单人近景",
+                    rule["id"], pair_lbl,
+                )
+            if not SEAM_START_STATE_RE.search(str(n_first.get("action") or "")):
+                find.add_hard(
+                    "seam_missing_start_state",
+                    f"{pair_lbl} 下组首镜（G{next_g.get('n')}S1）动作栏缺少「开始时……/原位」静态初始态定锚（防 0 秒站位飘移）",
+                    rule["id"], f"G{next_g.get('n')}S1",
+                )
+
+        if not next_g.get("lighting_changed"):
+            p_light = str(prev_g.get("lighting_base") or "").strip()
+            n_light = str(next_g.get("lighting_base") or "").strip()
+            if p_light and n_light and p_light != n_light:
+                find.add_hard(
+                    "same_scene_lighting_drift",
+                    f"{pair_lbl} 同场景相邻组的实景主光源（lighting_base）措辞不一致（易导致跨组白平衡与曝光跳变），请一字不差复用同一句光源锚点",
+                    rule["id"], pair_lbl,
+                )
+        p_amb = str(prev_g.get("ambient_sound") or "").strip()
+        n_amb = str(next_g.get("ambient_sound") or "").strip()
+        if (p_amb or n_amb) and p_amb != n_amb:
+            find.add_hard(
+                "same_scene_ambient_drift",
+                f"{pair_lbl} 同场景相邻组的统一环境底音（ambient_sound）不一致（易导致剪接点声场断层），请一字不差复用同一句环境底音",
+                rule["id"], pair_lbl,
+            )
+
+    # 2. 逐组逐镜单人视线方向、单镜单任务、禁 180° 大转身、组头缓冲
+    for g in groups:
+        gl = f"G{g.get('n')}"
+        present_cnt = len(g.get("present") or [])
+        shots = g.get("shots") or []
+        if shots:
+            first_s = shots[0]
+            vsec0 = first_s.get("voice_seconds")
+            if isinstance(vsec0, (int, float)) and float(vsec0) > 0:
+                head_buf = float(first_s.get("seconds", 0)) - float(vsec0)
+                if head_buf < 0.5 - 1e-9:
+                    find.add_soft(
+                        "group_head_tight_speech",
+                        f"{gl}S1 组头首镜台词占 {fmt_num(vsec0)}s / {first_s.get('seconds')}s，开场起势缓冲不足 0.5s（建议首镜先留 0.5–1s 动作起势以便后期裁帧咬合）",
+                        rule["id"], f"{gl}S1",
+                    )
+
+        for s in shots:
+            where = f"{gl}S{s.get('n')}"
+            act = str(s.get("action") or "")
+            comp = str(s.get("composition") or "")
+            scale = str(s.get("scale") or "")
+            onscreen = s.get("onscreen") or []
+            has_spoken = any(q.get("voice_type", "对白") == "对白" for q in (s.get("quotes") or []))
+            vsec = float(s.get("voice_seconds") or 0)
+
+            # 多人戏中的单人近景/特写开口镜必须写明左右视线方向
+            if present_cnt >= 2 and len(onscreen) == 1 and scale in ("近景", "特写") and has_spoken:
+                if not GAZE_DIR_RE.search(f"{comp} {act}"):
+                    find.add_hard(
+                        "solo_closeup_missing_eyeline",
+                        f"{where} 多人戏的单人{scale}开口镜未写明视线朝向（如朝画左/画右上方/下方），易被画成直视镜头打破第四面墙",
+                        rule["id"], where,
+                    )
+
+            # 大走位镜禁塞 >2.5s 长台词（单镜单任务）
+            if WALK_MOVE_RE.search(act) and has_spoken and vsec > 2.5 + 1e-9:
+                find.add_hard(
+                    "walk_with_long_speech",
+                    f"{where} 同时安排大段走位与 {fmt_num(vsec)}s 长台词（单镜算力过载易丢口型或飘站位），请先走定再开口或拆成纯走位镜+说话镜",
+                    rule["id"], where,
+                )
+
+            # 禁 180° 凭空原地大转身
+            if SPIN_180_RE.search(act):
+                find.add_hard(
+                    "spin_180_forbidden",
+                    f"{where} 出现 180° 原地大转身（极易导致正反面服装与左右方位错乱），请改为 45°–90° 侧转",
+                    rule["id"], where,
+                )
+
+
 def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
     """美学结构与防编造检查（软提示单调构图，硬拦私造母题道具与非法配方名）。"""
     params = core_renderer.effective_params(ruleset, doc)
@@ -932,6 +1043,7 @@ CHECKS = {
     "clarity_and_vitality_guard": check_clarity_and_vitality_guard,
     "cross_group_handoff_and_props": check_cross_group_handoff_and_props,
     "eye_open_and_vertical_ots_guard": check_eye_open_and_vertical_ots_guard,
+    "first_principles_continuity_guard": check_first_principles_continuity_guard,
 }
 
 
