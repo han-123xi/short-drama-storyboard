@@ -429,7 +429,9 @@ def main() -> int:
             "ok": p_no_audit.returncode == 6 and not out_dir.exists(),
         })
 
-        # 2) 写入合法审片记录 -> publish 必须 exit 0 且生成完整直投产物
+        # 2) 写入合法审片记录 -> publish 必须 exit 0 且生成完整直投产物（同时验证目标文件夹内已有其他文件绝不被误删）
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "用户原有文件.txt").write_text("keep-me", encoding="utf-8")
         manifest = json.loads((good_dir / ".build_staging" / "build_manifest.json").read_text(encoding="utf-8"))
         valid_audit = {
             "verdict": "PASS",
@@ -454,6 +456,7 @@ def main() -> int:
             "ok": (
                 p_ok_pub.returncode == 0
                 and (out_dir / "分镜.md").is_file()
+                and (out_dir / "用户原有文件.txt").is_file()
                 and md_body.count("低频悬疑氛围铺底音") >= 2
                 and "【参考素材职责】" in md_body
                 and "不采用图中无关人物" in md_body

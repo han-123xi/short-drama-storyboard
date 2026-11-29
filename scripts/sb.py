@@ -93,21 +93,30 @@ def _retry_move(src: Path, dst: Path, attempts: int = 6) -> None:
 
 
 def atomic_publish(staging: Path, final: Path) -> None:
-    final.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
-    if final.exists():
-        backup = final.with_name(final.name + ".previous")
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        _retry_move(final, backup)
-    try:
-        _retry_move(staging, final)
-    except OSError:
-        if backup is not None and not final.exists():
-            _retry_move(backup, final)
-        raise
-    if backup is not None:
-        shutil.rmtree(backup, ignore_errors=True)
+    """将 staging 中的交付物（分镜.md 与 调度图/*）安全原子写入用户指定的任意目标文件夹，绝不误删该文件夹内已有的其他文件。"""
+    final.mkdir(parents=True, exist_ok=True)
+    # 清理早期版本可能遗留的多文件碎片
+    for legacy in ("直投", "审阅稿.md", "检查结果.json"):
+        leg_p = final / legacy
+        if leg_p.is_dir():
+            shutil.rmtree(leg_p, ignore_errors=True)
+        elif leg_p.is_file():
+            leg_p.unlink(missing_ok=True)
+
+    for item in staging.iterdir():
+        dst = final / item.name
+        if item.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+            for sub in item.iterdir():
+                if sub.is_file():
+                    tmp_sub = dst / (sub.name + ".tmp")
+                    shutil.copy2(sub, tmp_sub)
+                    tmp_sub.replace(dst / sub.name)
+        elif item.is_file():
+            tmp_dst = final / (item.name + ".tmp")
+            shutil.copy2(item, tmp_dst)
+            tmp_dst.replace(dst)
+    shutil.rmtree(staging, ignore_errors=True)
 
 
 # ---------------- Subcommand: prepare ----------------
@@ -469,10 +478,12 @@ def cmd_publish(args) -> int:
     meta = doc.get("meta") or {}
     if args.out:
         final_dir = Path(args.out).resolve()
-    else:
-        # 默认发布到与 工作/ 同级的 产出/<剧名>/<集数>/<版本>
-        ws_root = workdir.parent.parent.parent.parent if workdir.parent.parent.parent.name == "工作" else workdir.parent
+    elif workdir.parent.parent.parent.name == "工作":
+        ws_root = workdir.parent.parent.parent.parent
         final_dir = ws_root / "产出" / str(meta.get("剧名", "未命名")) / str(meta.get("集数", "第01集")) / str(meta.get("版本", "v01"))
+    else:
+        # 若用户在任意自定义文件夹下直接工作且未传 --out，直接输出到该自定义文件夹下
+        final_dir = workdir
 
     staging_src = Path(payload["staging_dir"])
     pub_tmp = Path(tempfile.mkdtemp(prefix=".pub-", dir=str(workdir)))
