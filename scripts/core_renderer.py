@@ -429,7 +429,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             else:
                 need_silent = onscreen_total > 1
             if need_silent:
-                silent_clause = " 同画面未开口人物双唇自然轻合，保持真实呼吸、自然眨眼与生动的眼神倾听微反应。"
+                silent_clause = " 同画面未开口人物双唇自然轻合，随对方每句台词实时消化并流露克制而清晰的眼神、呼吸与微表情受击反应。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
