@@ -31,6 +31,8 @@ def effective_params(ruleset: dict, doc: dict) -> dict:
         base["台词语言"] = doc_params["台词语言"]
     if doc_params.get("画面比例"):
         base["画面比例"] = doc_params["画面比例"]
+    if doc_params.get("素材引用模式") in ("name", "index"):
+        base["素材引用模式"] = doc_params["素材引用模式"]
     return base
 
 
@@ -231,8 +233,9 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
                         "desc": f"关键道具：{p_str}",
                     })
 
+            ref_mode = params.get("素材引用模式", "name")
             for idx, item in enumerate(image_refs, 1):
-                item["tag"] = f"@图片{idx}"
+                item["tag"] = f"@{item['name']}" if ref_mode == "name" else f"@图片{idx}"
 
             audio_refs = []
             for idx, spk in enumerate(first_voice_order, 1):
@@ -248,7 +251,7 @@ def normalize_doc(doc: dict, ruleset: dict) -> dict:
                     for s in (group.get("shots") or []) for q in (s.get("quotes") or [])
                 )
                 audio_refs.append({
-                    "tag": f"@音频{idx}",
+                    "tag": f"@{spk}音色" if ref_mode == "name" else f"@音频{idx}",
                     "speaker": spk,
                     "voice_only": is_vo,
                     "path": v_path or f"[待关联音色音频: {spk}]",
@@ -529,12 +532,15 @@ def render_episode_markdown(
 
         direct_prompt = render_direct_group(doc, g, ruleset, tpl_direct)
 
+        ref_mode = params.get("素材引用模式", "name")
+        img_lbl = "本组需上传图片（任意顺序）" if ref_mode == "name" else "按序上传图片"
+        aud_lbl = "本组需上传音频（任意顺序）" if ref_mode == "name" else "按序上传音频"
         gb = [
             f"### 第 {gn} 组：{gtitle}（{gsec} 秒｜视觉配方：`{g.get('recipe', '')}`）",
             "",
             f"- **场景与调度**：{diag_link}",
-            f"- **按序上传图片**：{img_str}",
-            f"- **按序上传音频**：{aud_str}",
+            f"- **{img_lbl}**：{img_str}",
+            f"- **{aud_lbl}**：{aud_str}",
             "",
             "```text",
             direct_prompt,

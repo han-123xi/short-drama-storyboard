@@ -456,10 +456,13 @@ def check_presence_timeline(rule, params, doc, unit, find: Findings):
 
 
 def check_asset_appearance_order(rule, params, doc, unit, find: Findings):
-    """N-04：核验 @图片1..N 与 @音频1..M 严格匹配本组首次出场与首次发声顺序。"""
+    """N-04：默认 name 模式采用 @角色名/@场景名/@角色名音色（支持任意顺序上传，仅检查必绑素材不遗漏）；index 模式则核验 @图片1..N / @音频1..M 按首次出场/发声序编号。"""
     where = unit_label(unit)
     g = unit["group"]
     vo_roles = set(doc.get("vo_characters") or [])
+    ruleset = doc.get("_ruleset_cache") or {}
+    eff = core_renderer.effective_params(ruleset, doc)
+    ref_mode = eff.get("素材引用模式", "name")
 
     expected_chars = []
     expected_voices = []
@@ -474,7 +477,19 @@ def check_asset_appearance_order(rule, params, doc, unit, find: Findings):
                 expected_voices.append(spk)
 
     char_imgs = [r["name"] for r in (g.get("image_refs") or []) if r.get("kind") == "character"]
-    # 仅比对确实绑定了图片的角色之间的相对先后顺序
+    aud_spks = [a["speaker"] for a in (g.get("audio_refs") or [])]
+
+    if ref_mode == "name":
+        missing_aud = [spk for spk in expected_voices if spk not in aud_spks]
+        if missing_aud:
+            find.add_hard(
+                "audio_ref_missing",
+                f"{where} 存在未登记参考音色的说话人：{missing_aud}",
+                rule["id"], where,
+            )
+        return
+
+    # index 模式：比对确实绑定了图片的角色之间的相对先后顺序
     filtered_expected = [c for c in expected_chars if c in char_imgs]
     actual_prefix = [c for c in char_imgs if c in filtered_expected]
     if actual_prefix != filtered_expected:
@@ -484,7 +499,6 @@ def check_asset_appearance_order(rule, params, doc, unit, find: Findings):
             rule["id"], where,
         )
 
-    aud_spks = [a["speaker"] for a in (g.get("audio_refs") or [])]
     if aud_spks != expected_voices:
         find.add_hard(
             "audio_order_mismatch",

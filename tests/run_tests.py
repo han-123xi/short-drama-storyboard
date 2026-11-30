@@ -199,16 +199,31 @@ def build_mutations(base: dict) -> list[tuple[str, callable, str | None]]:
     }))
     add("bad_N02_action_missing", "action_missing", lambda d: d["groups"][0]["shots"][0].update({"action_refs": []}))
     add("bad_N03_character_before_entry", "character_before_entry", lambda d: d["groups"][0]["present"][1].update({"enter_shot": 2}))
-    add("bad_N04_image_order_wrong", "image_order_mismatch", lambda d: d["groups"][0].update({
+    add("bad_N04_image_order_wrong_in_index_mode", "image_order_mismatch", lambda d: (
+        d["params"].update({"素材引用模式": "index"}),
+        d["groups"][0].update({
+            "_manual_refs": True,
+            "image_refs": [
+                {"tag": "@图片1", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "瑟琳娜"},
+                {"tag": "@图片2", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "拉斐尔"},
+            ],
+            "audio_refs": [
+                {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
+                {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+                {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+            ],
+        }),
+    ))
+    add("good_N04_any_order_name_mode", None, lambda d: d["groups"][0].update({
         "_manual_refs": True,
         "image_refs": [
-            {"tag": "@图片1", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "瑟琳娜"},
-            {"tag": "@图片2", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "拉斐尔"},
+            {"tag": "@瑟琳娜", "kind": "character", "name": "瑟琳娜", "asset_key": "瑟琳娜", "base_character": "瑟琳娜", "path": "b.png", "desc": "瑟琳娜"},
+            {"tag": "@拉斐尔", "kind": "character", "name": "拉斐尔", "asset_key": "拉斐尔", "base_character": "拉斐尔", "path": "a.png", "desc": "拉斐尔"},
         ],
         "audio_refs": [
-            {"tag": "@音频1", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
-            {"tag": "@音频2", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
-            {"tag": "@音频3", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+            {"tag": "@卢卡音色", "speaker": "卢卡", "voice_only": True, "path": "3.wav", "desc": "c"},
+            {"tag": "@瑟琳娜音色", "speaker": "瑟琳娜", "voice_only": False, "path": "2.wav", "desc": "b"},
+            {"tag": "@拉斐尔音色", "speaker": "拉斐尔", "voice_only": False, "path": "1.wav", "desc": "a"},
         ],
     }))
     add("bad_N05_internal_coord_leak", "direct_prompt_polluted", lambda d: d["groups"][0]["shots"][0].update({
@@ -476,6 +491,9 @@ def main() -> int:
                 and (out_dir / "用户原有文件.txt").is_file()
                 and md_body.count("低频悬疑氛围铺底音") >= 2
                 and "【参考素材职责】" in md_body
+                and "@拉斐尔用于拉斐尔的五官" in md_body
+                and "@客厅用于客厅的空间布局" in md_body
+                and "音色参考@拉斐尔音色" in md_body
                 and "不采用图中无关人物" in md_body
                 and "使用英语说：{Three years, and you still ask me every day.}" in md_body
                 and "音效：<金属表扣轻碰茶几玻璃声>" in md_body

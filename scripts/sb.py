@@ -259,6 +259,7 @@ def cmd_prepare(args) -> int:
         "params": {
             "台词语言": args.lang,
             "画面比例": (ruleset["profiles"][args.profile].get("overrides") or {}).get("画面比例", params["画面比例"]),
+            "素材引用模式": args.ref_mode,
         },
         "cost": {
             "dialogue_count": len(parsed["source_items"]),
@@ -598,6 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--episode", default=None, help="集数，如 第01集")
     p_prep.add_argument("--version", default=None, help="版本号，默认 v01")
     p_prep.add_argument("--lang", choices=["en", "zh"], default="en", help="开口对白语种（默认 en 纯英文）")
+    p_prep.add_argument("--ref-mode", choices=["name", "index"], default="name", help="素材引用模式：默认 name（@角色名/@场景名，支持任意顺序上传），可选 index（@图片1..N）")
     p_prep.add_argument("--profile", default="short-drama-real", help="风格预设（默认 short-drama-real）")
     p_prep.add_argument("--approve-over-budget", action="store_true", help="用户已明确批准超长剧本扩组")
     p_prep.add_argument("--overwrite", action="store_true", help="允许覆盖已有 分镜.sb.json")
