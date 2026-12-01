@@ -593,6 +593,7 @@ def render_episode_markdown(
         "剧名": str(meta.get("剧名", "")),
         "集数": str(meta.get("集数", "")),
         "版本": str(meta.get("版本", "v01")),
+        "目标模型": str(params.get("目标模型", "Seedance 2.5")),
         "风格名称": str(params.get("_profile_label", "真人写实电影质感")),
         "画面比例": str(params.get("画面比例", "9:16")),
         "剧本来源": str(meta.get("source_path", "")),

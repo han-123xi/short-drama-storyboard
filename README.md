@@ -33,4 +33,6 @@ python "%USERPROFILE%\.agents\skills\短剧分镜编译\install.py"
 
 1. 将 `短剧分镜编译_安装包.zip` 拷贝到新电脑并解压；
 2. Windows 直接双击运行 **`install.bat`**（或终端执行 `python install.py`）；
-3. 脚本会自动安装 `Pillow`、将技能部署到 `~/.agents/skills/短剧分镜编译`，并自动挂载到 **Antigravity / Claude Code / Codex / DSH** 四端，最后跑完 55 项自检测试。
+3. 脚本会自动安装 `Pillow`、将技能部署到 `~/.agents/skills/短剧分镜编译`，并自动挂载到 **Antigravity / Claude Code / Codex / DSH** 四端，最后跑完 56 项自检测试。
+
+> **关于离线单文件版**：无脚本环境或网页版 AI 对话框专用的 `短剧分镜编译_单文件完整版.md` 仅存放于打包产物（`dist/` 与桌面分发目录）中，供零环境应急使用，不放入技能根目录以免与多文件版 `references/` 重复或被 Agent 误读。
