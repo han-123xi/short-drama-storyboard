@@ -253,7 +253,8 @@ def cmd_prepare(args) -> int:
             "source_path": str(source),
             "source_sha256": sha256_file(source),
             "created_at": now_iso(),
-            "compiler_version": "1.7.0",
+            "schema_version": "2.0",
+            "compiler_version": "2.0.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
         "params": {

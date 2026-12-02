@@ -281,6 +281,62 @@ def _clean_for_direct(text: str, positions: dict) -> str:
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
+def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
+    explicit = _clean_for_direct(shot.get("staging") or "", positions).rstrip("。；， ")
+    if explicit:
+        return explicit
+
+    present = group.get("present") or []
+    if not present:
+        return ""
+
+    shots_by_n = {int(s.get("n", i + 1)): s for i, s in enumerate(group.get("shots") or [])}
+    s_start = float(shot.get("start", 0) or 0)
+    s_end = float(shot.get("end", 0) or 0)
+    onscreen_names = [str(x).strip() for x in (shot.get("onscreen") or []) if str(x).strip()]
+
+    entries_by_char = {
+        str(e.get("name") or e.get("character") or "").strip(): e
+        for e in present if isinstance(e, dict)
+    }
+    target_names = onscreen_names if onscreen_names else [
+        str(e.get("name") or e.get("character") or "").strip()
+        for e in present if isinstance(e, dict)
+    ]
+
+    parts = []
+    for cname in target_names:
+        e = entries_by_char.get(cname)
+        if not e:
+            continue
+        if not onscreen_names:
+            if e.get("enter_shot"):
+                in_s = shots_by_n.get(int(e["enter_shot"]))
+                if in_s and s_end <= float(in_s.get("start", 0)):
+                    continue
+            if e.get("exit_shot"):
+                out_s = shots_by_n.get(int(e["exit_shot"]))
+                if out_s and s_start >= float(out_s.get("end", 0)):
+                    continue
+        side = str(e.get("screen_side") or "").strip()
+        facing = str(e.get("facing") or "").strip()
+        if not (side or facing):
+            continue
+        desc = f"{side}{cname}{facing}" if side else f"{cname}{facing}"
+        parts.append(desc)
+
+    return "、".join(parts)
+
+
+def _compose_shot_performance(shot: dict, positions: dict) -> str:
+    segs = []
+    for key in ("pre_beat", "action", "residue"):
+        val = _clean_for_direct(shot.get(key) or "", positions).rstrip("。；， ")
+        if val:
+            segs.append(val)
+    return "，".join(segs)
+
+
 def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) -> str:
     """渲染单组 Seedance 2.5 纯净直投提示词文本（对齐官方 sd25-pe 素材职责正反向声明、花括号台词与尖括号音效语法）。"""
     params = effective_params(ruleset, doc)
@@ -397,7 +453,8 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             str(shot.get("camera_move") or "").strip(),
         ]
         cam_str = "，".join(p.rstrip("，。；") for p in cam_parts if p).strip()
-        act_str = _clean_for_direct(shot.get("action") or "", positions).rstrip("。； ")
+        staging_str = _build_shot_staging_clause(group, shot, positions)
+        act_str = _compose_shot_performance(shot, positions)
 
         q_parts = []
         speaking_in_shot = set()
@@ -405,6 +462,8 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             spk = str(q.get("speaker") or "").strip()
             speaking_in_shot.add(spk)
             emo = str(q.get("emotion") or "自然克制").strip()
+            vocal = str(q.get("vocal_delivery") or "").strip()
+            delivery = f"{emo}，{vocal}" if vocal else emo
             txt = str(q.get("text") or "").strip().strip("{}“”\"'")
             vtype = str(q.get("voice_type") or "对白")
             atag = aud_ByName.get(spk, "")
@@ -414,11 +473,11 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
                 q_lang = lang_default
             lang_phrase = "使用英语" if q_lang == "en" else ""
             if vtype == "OS":
-                q_parts.append(f"{spk}（{emo}{ref_hint}，画面内双唇闭合不开口）{lang_phrase}内心独白画外音：{{{txt}}}")
+                q_parts.append(f"{spk}（{delivery}{ref_hint}，画面内双唇闭合不开口）{lang_phrase}内心独白画外音：{{{txt}}}")
             elif vtype == "VO":
-                q_parts.append(f"{spk}（{emo}{ref_hint}，电话/画外音，人物不入画）{lang_phrase}画外音说：{{{txt}}}")
+                q_parts.append(f"{spk}（{delivery}{ref_hint}，电话/画外音，人物不入画）{lang_phrase}画外音说：{{{txt}}}")
             else:
-                q_parts.append(f"{spk}（{emo}{ref_hint}）{lang_phrase}说：{{{txt}}}")
+                q_parts.append(f"{spk}（{delivery}{ref_hint}）{lang_phrase}说：{{{txt}}}")
 
         silent_clause = ""
         if q_parts and any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or [])):
@@ -434,7 +493,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
 
-        segs = [s for s in [cam_str, act_str] if s]
+        segs = [s for s in [cam_str, staging_str, act_str] if s]
         body = "。".join(segs) + "。"
         if q_parts:
             body += " " + " ".join(q_parts) + silent_clause

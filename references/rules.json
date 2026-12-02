@@ -1,6 +1,6 @@
 {
-  "version": "1.7.0",
-  "ruleset_id": "short-drama-sb-v1.7",
+  "version": "2.0.0",
+  "ruleset_id": "short-drama-sb-v2.0",
   "project": "短剧分镜编译 · Seedance 2.5 一次成片引擎",
   "updated_at": "2026-12-02",
   "params": {
@@ -457,6 +457,22 @@
       "check": "first_principles_continuity_guard",
       "params": {},
       "desc": "第一性原理无尾帧跨组连续性硬门：① 同场景换组严禁双人/多人中全景硬接中全景（须用特写/单人近景跳切吃掉微差）且下组首镜须写清『开始时』静态起点；② 同场景相邻组须一字不差复用 lighting_base 与 ambient_sound 防色温与声场断层；③ 多人戏单人近景开口须写明左右/高低视线方向防直视镜头；④ 单镜单任务（大走位镜禁塞>2.5s长台词、禁180°凭空原地大转身）；⑤ 组头首镜无≥0.5s起势缓冲时软提示"
+    },
+    {
+      "id": "N-18",
+      "layer": "M",
+      "scope": "shot",
+      "check": "performance_and_vocal_v2_guard",
+      "params": {},
+      "desc": "v2.0 表演三拍与声学发声硬门（旧版 JSON 降级软提示）：① 有台词镜头每条 quote 须填具体 vocal_delivery（语速/发声质感/气口重音）；② 对白镜头须填 pre_beat 或 residue，禁止纯站桩无物理载体动作；③ {台词} 文本内严禁插入 [...] 或 (...) 舞台动作标签防被 AI 直接念出"
+    },
+    {
+      "id": "N-19",
+      "layer": "M",
+      "scope": "doc",
+      "check": "shot_staging_and_anti_teleport_guard",
+      "params": {},
+      "desc": "v2.0 单镜方位锁与防瞬移硬门（旧版 JSON 降级软提示）：① 每个单镜须具备可解析的左右方位与朝向（shot.staging 或由 present 推导），过肩镜头须显式写明前景肩背与中景方位；② 同组内角色从 present 到 end_present 发生点位或左右变化时，须有明确走位动作描写，严禁无轨迹瞬移"
     },
     {
       "id": "J-001",

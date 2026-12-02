@@ -1068,6 +1068,113 @@ def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
                 )
 
 
+def _is_v2_doc(doc: dict) -> bool:
+    ver = str((doc.get("meta") or {}).get("schema_version") or "").strip()
+    return ver.startswith("2.")
+
+
+def check_performance_and_vocal_v2_guard(rule, params, doc, unit, find: Findings):
+    shot = unit["shot"]
+    group = unit["group"]
+    where = f"组{group.get('id')}-镜{shot.get('n')}"
+    is_v2 = _is_v2_doc(doc)
+    emit = find.add_hard if is_v2 else find.add_soft
+
+    quotes = shot.get("quotes") or []
+    bracket_in_quote_re = re.compile(r"(\[[^\]]+\]|【[^】]+】|（[^）]+）|\([^\)]+\))")
+    generic_vocal = {"正常", "自然", "普通", "常规", "自然说话", "正常说话"}
+    stiff_action_re = re.compile(r"^(站在原地|原地站立|看着对方|注视对方|站着)(说话|开口|道)?[。，]?$")
+
+    for q in quotes:
+        txt = str(q.get("text") or "")
+        if bracket_in_quote_re.search(txt):
+            emit(
+                "quote_inline_stage_tag",
+                f"{where} 台词正文包含 [...] 或 (...) 舞台标签，易被 AI 直接念出；请移入 vocal_delivery / pre_beat / action，台词内仅用标点控停顿",
+                rule["id"], where,
+            )
+        vocal = str(q.get("vocal_delivery") or "").strip()
+        if not vocal or vocal in generic_vocal:
+            emit(
+                "vocal_delivery_missing",
+                f"{where} 角色「{q.get('speaker') or ''}」缺少具体的 vocal_delivery（发声质感/语速节奏/气口重音），禁止留空或写「正常/自然」",
+                rule["id"], where,
+            )
+
+    has_spoken = any(q.get("voice_type", "对白") == "对白" for q in quotes)
+    if has_spoken:
+        pre = str(shot.get("pre_beat") or "").strip()
+        res = str(shot.get("residue") or "").strip()
+        if not pre and not res:
+            emit(
+                "acting_beats_missing",
+                f"{where} 对白镜头须至少填写 pre_beat（前摇生理微动）或 residue（余韵视线滞留）驱动三拍表演",
+                rule["id"], where,
+            )
+        act = str(shot.get("action") or "").strip()
+        if not act or stiff_action_re.match(act):
+            emit(
+                "acting_stiff_standing",
+                f"{where} 动作「{act}」为空或属于纯站桩说话，须绑定具体物理载体或手部 Business 小动作",
+                rule["id"], where,
+            )
+
+
+def check_shot_staging_and_anti_teleport_guard(rule, params, doc, unit, find: Findings):
+    is_v2 = _is_v2_doc(doc)
+    emit = find.add_hard if is_v2 else find.add_soft
+    positions = doc.get("positions") or {}
+    move_verb_re = re.compile(r"(走|迈|移|跨|绕|坐|起|退|上前|靠|挪|转身离|走近|走开)")
+
+    for group in (doc.get("groups") or []):
+        gid = group.get("id") or group.get("n")
+        present = group.get("present") or []
+        end_present = group.get("end_present") or []
+        shots = group.get("shots") or []
+
+        for shot in shots:
+            where = f"组{gid}-镜{shot.get('n')}"
+            if present and not group.get("is_flashback"):
+                staging_clause = core_renderer._build_shot_staging_clause(group, shot, positions)
+                if not staging_clause:
+                    emit(
+                        "shot_staging_missing",
+                        f"{where} 缺少单镜空间方位锚定（请填写 shot.staging 或在组首 present 补齐 screen_side 与 facing）",
+                        rule["id"], where,
+                    )
+                is_ots = any("过肩" in str(shot.get(k) or "") for k in ("scale", "angle", "composition"))
+                if is_ots and not str(shot.get("staging") or "").strip():
+                    emit(
+                        "ots_staging_explicit_required",
+                        f"{where} 为过肩镜头，必须显式填写 shot.staging 说明前景肩背人物与中景主体的左右方位",
+                        rule["id"], where,
+                    )
+
+        start_map = {
+            str(e.get("name") or e.get("character") or "").strip(): (str(e.get("pos") or ""), str(e.get("screen_side") or ""))
+            for e in present if isinstance(e, dict) and (e.get("name") or e.get("character"))
+        }
+        end_map = {
+            str(e.get("name") or e.get("character") or "").strip(): (str(e.get("pos") or ""), str(e.get("screen_side") or ""))
+            for e in end_present if isinstance(e, dict) and (e.get("name") or e.get("character"))
+        }
+        moved_chars = [
+            cname for cname, st in start_map.items()
+            if cname in end_map and end_map[cname] != st
+        ]
+        has_move_to = any(bool(s.get("move_to")) for s in shots)
+        if moved_chars or has_move_to:
+            all_actions = " ".join(
+                f"{s.get('pre_beat') or ''} {s.get('action') or ''}" for s in shots
+            )
+            if not move_verb_re.search(all_actions):
+                emit(
+                    "teleport_without_motion",
+                    f"组{gid} 角色 {moved_chars or '在场角色'} 发生点位或左右方位变化，但全组镜头未写走位过渡动作，严禁无轨迹瞬移",
+                    rule["id"], f"组{gid}",
+                )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1109,6 +1216,8 @@ CHECKS = {
     "cross_group_handoff_and_props": check_cross_group_handoff_and_props,
     "eye_open_and_vertical_ots_guard": check_eye_open_and_vertical_ots_guard,
     "first_principles_continuity_guard": check_first_principles_continuity_guard,
+    "performance_and_vocal_v2_guard": check_performance_and_vocal_v2_guard,
+    "shot_staging_and_anti_teleport_guard": check_shot_staging_and_anti_teleport_guard,
 }
 
 

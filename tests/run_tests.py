@@ -575,6 +575,12 @@ def main() -> int:
                 and bool((prep_doc.get("notes") or {}).get("prev_episode_handoff"))
             ),
         })
+        results.append({
+            "case": "prepare_emits_schema_v2",
+            "expected": "schema_version=2.0",
+            "exit": p_prep.returncode,
+            "ok": p_prep.returncode == 0 and (prep_doc.get("meta") or {}).get("schema_version") == "2.0",
+        })
 
         # 6) AES-04（抿嘴与正文括号）与 AES-05（JOB 并发密度过载）软告警验证（不阻断 exit 0）
         soft_dir = tmp_root / "soft_aes_checks"
@@ -602,6 +608,103 @@ def main() -> int:
             "expected": "job_density_overload",
             "exit": p_soft.returncode,
             "ok": p_soft.returncode == 0 and "job_density_overload" in soft_codes,
+        })
+
+        # 7) v2.0 内核重构专项验证（三拍表演、vocal_delivery、单镜方位锁、防瞬移、旧版向后兼容）
+        v2_ok_dir = tmp_root / "v2_ok"
+        v2_ok_dir.mkdir(parents=True, exist_ok=True)
+        d_v2 = copy.deepcopy(base)
+        d_v2["meta"]["schema_version"] = "2.0"
+        for g in d_v2["groups"]:
+            for idx_p, ent in enumerate(g.get("present") or []):
+                if not ent.get("screen_side"):
+                    ent["screen_side"] = "画面左侧" if idx_p % 2 == 0 else "画面右侧"
+                if not ent.get("facing"):
+                    ent["facing"] = "面向右" if idx_p % 2 == 0 else "面向左"
+            for idx_p, ent in enumerate(g.get("end_present") or []):
+                if not ent.get("screen_side"):
+                    ent["screen_side"] = "画面左侧" if idx_p % 2 == 0 else "画面右侧"
+                if not ent.get("facing"):
+                    ent["facing"] = "面向右" if idx_p % 2 == 0 else "面向左"
+            for s in g["shots"]:
+                if s.get("quotes"):
+                    s["pre_beat"] = "停顿0.3秒压住微震，喉头轻吞后抬眸"
+                    s["residue"] = "尾音落下眼神滞留半拍，呼吸慢沉"
+                    for q in s["quotes"]:
+                        q["vocal_delivery"] = "压低嗓音带一丝嘶哑、语速先慢后急"
+                if any("过肩" in str(s.get(k) or "") for k in ("scale", "angle", "composition")):
+                    s["staging"] = "前景虚化侧肩背，中景画面右侧瑟琳娜面向左"
+        (v2_ok_dir / "分镜.sb.json").write_text(json.dumps(d_v2, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_v2_ok = run_sb(["build", "--dir", str(v2_ok_dir)])
+        v2_md = (v2_ok_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_v2_ok.returncode == 0 else ""
+        results.append({
+            "case": "v2_renders_three_beats_vocal_and_shot_staging",
+            "expected": "EXIT_0",
+            "exit": p_v2_ok.returncode,
+            "ok": (
+                p_v2_ok.returncode == 0
+                and "压低嗓音带一丝嘶哑" in v2_md
+                and "停顿0.3秒压住微震" in v2_md
+                and "尾音落下眼神滞留半拍" in v2_md
+                and "画面左侧" in v2_md
+            ),
+        })
+
+        v2_bad_dir = tmp_root / "v2_bad_perf"
+        v2_bad_dir.mkdir(parents=True, exist_ok=True)
+        d_v2_bad = copy.deepcopy(d_v2)
+        for s in d_v2_bad["groups"][0]["shots"]:
+            if s.get("quotes"):
+                s.pop("pre_beat", None)
+                s.pop("residue", None)
+                s["quotes"][0]["vocal_delivery"] = ""
+                s["quotes"][0]["text"] = "[冷笑] Stay right here."
+                break
+        (v2_bad_dir / "分镜.sb.json").write_text(json.dumps(d_v2_bad, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_v2_bad = run_sb(["build", "--dir", str(v2_bad_dir)])
+        v2_bad_err = (p_v2_bad.stderr or "") + (p_v2_bad.stdout or "")
+        results.append({
+            "case": "v2_blocks_missing_vocal_and_beats_and_quote_brackets",
+            "expected": "EXIT_1_N18",
+            "exit": p_v2_bad.returncode,
+            "ok": (
+                p_v2_bad.returncode != 0
+                and "vocal_delivery_missing" in v2_bad_err
+                and "acting_beats_missing" in v2_bad_err
+                and "quote_inline_stage_tag" in v2_bad_err
+            ),
+        })
+
+        v2_tp_dir = tmp_root / "v2_bad_teleport"
+        v2_tp_dir.mkdir(parents=True, exist_ok=True)
+        d_v2_tp = copy.deepcopy(d_v2)
+        if not d_v2_tp["groups"][0].get("end_present"):
+            d_v2_tp["groups"][0]["end_present"] = copy.deepcopy(d_v2_tp["groups"][0]["present"])
+        d_v2_tp["groups"][0]["end_present"][0]["screen_side"] = "画面左侧"
+        for s in d_v2_tp["groups"][0]["shots"]:
+            s["action"] = "拉斐尔手指轻敲桌面边缘"
+            s["pre_beat"] = "喉头微动"
+        (v2_tp_dir / "分镜.sb.json").write_text(json.dumps(d_v2_tp, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_v2_tp = run_sb(["build", "--dir", str(v2_tp_dir)])
+        v2_tp_err = (p_v2_tp.stderr or "") + (p_v2_tp.stdout or "")
+        results.append({
+            "case": "v2_blocks_teleport_without_motion",
+            "expected": "EXIT_1_N19",
+            "exit": p_v2_tp.returncode,
+            "ok": p_v2_tp.returncode != 0 and "teleport_without_motion" in v2_tp_err,
+        })
+
+        v1_compat_dir = tmp_root / "v1_compat"
+        v1_compat_dir.mkdir(parents=True, exist_ok=True)
+        d_v1 = copy.deepcopy(base)
+        d_v1["meta"].pop("schema_version", None)
+        (v1_compat_dir / "分镜.sb.json").write_text(json.dumps(d_v1, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_v1 = run_sb(["build", "--dir", str(v1_compat_dir)])
+        results.append({
+            "case": "v1_backward_compat_soft_warnings_only",
+            "expected": "EXIT_0",
+            "exit": p_v1.returncode,
+            "ok": p_v1.returncode == 0,
         })
 
         failed = [r for r in results if not r["ok"]]
