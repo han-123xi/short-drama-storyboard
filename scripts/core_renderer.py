@@ -337,8 +337,14 @@ def _compose_shot_performance(shot: dict, positions: dict) -> str:
     return "，".join(segs)
 
 
-def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) -> str:
-    """渲染单组 Seedance 2.5 纯净直投提示词文本（对齐官方 sd25-pe 素材职责正反向声明、花括号台词与尖括号音效语法）。"""
+def render_direct_group(
+    doc: dict,
+    group: dict,
+    ruleset: dict,
+    tpl_text: str,
+    state_chain_mode: bool = False,
+) -> str:
+    """渲染单组 Seedance 2.5 纯净直投提示词文本（对齐官方 sd25-pe 纯正向正文、独立【排除内容】段与可选无时间码状态链模式）。"""
     params = effective_params(ruleset, doc)
     lang_default = params.get("台词语言", "en")
     positions = doc.get("positions") or {}
@@ -499,11 +505,33 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             body += " " + " ".join(q_parts) + silent_clause
         if sfx_clause:
             body += sfx_clause
-        shot_lines.append(f"{t0}-{t1}秒：{body.strip()}")
+        if state_chain_mode:
+            pre_txt = _clean_for_direct(shot.get("pre_beat") or "", positions).rstrip("。；， ")
+            act_only = _clean_for_direct(shot.get("action") or "", positions).rstrip("。；， ")
+            res_txt = _clean_for_direct(shot.get("residue") or "", positions).rstrip("。；， ")
+            chain_parts = []
+            start_desc = "，".join(x for x in [staging_str, pre_txt] if x)
+            if start_desc:
+                chain_parts.append(f"起始：{start_desc}。")
+            mid_desc = act_only or act_str
+            if mid_desc:
+                chain_parts.append(f"演进：{mid_desc}。")
+            if q_parts:
+                chain_parts.append(" ".join(q_parts) + silent_clause)
+            if res_txt:
+                chain_parts.append(f"末态：{res_txt}。")
+            if sfx_clause:
+                chain_parts.append(sfx_clause.strip())
+            shot_no = shot.get("n") or (len(shot_lines) + 1)
+            shot_lines.append(f"镜{shot_no}（{cam_str}）：{' '.join(chain_parts).strip()}")
+        else:
+            shot_lines.append(f"{t0}-{t1}秒：{body.strip()}")
 
     extra_style = ""
+    flashback_exclusions: list[str] = []
     if group.get("is_flashback"):
-        extra_style = " 本组为记忆片段，保持同一写实胶片质感，不添加任何柔光、泛黄、闪白、叠化或慢动作滤镜特效。"
+        extra_style = " 本组为记忆片段，延续同一写实电影胶片质感与自然光影。"
+        flashback_exclusions = ["柔光滤镜", "泛黄滤镜", "闪白转场", "叠化滤镜", "慢动作特效"]
     elif group.get("lighting_base"):
         extra_style = f" 实景主光源：{str(group['lighting_base']).rstrip('。')}。"
 
@@ -512,14 +540,26 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     amb_raw = str(group.get("ambient_sound") or scene_amb_map.get(str(group.get("scene") or "")) or "").strip()
     ambient_clause = f" 统一环境底音：{amb_raw.rstrip('。')}。" if amb_raw else ""
 
-    extra_negs = [str(x).strip() for x in (group.get("extra_exclusions") or []) if str(x).strip()]
-    extra_neg_clause = f" 额外排除：{'、'.join(extra_negs)}。" if extra_negs else ""
+    # 统一将所有排除项收口至末尾独立【排除内容】段
+    excl_items: list[str] = []
+    for item in (params.get("固定排除内容") or []):
+        s_item = str(item).strip()
+        if s_item and s_item not in excl_items:
+            excl_items.append(s_item)
+    for item in flashback_exclusions:
+        if item not in excl_items:
+            excl_items.append(item)
+    for item in (group.get("extra_exclusions") or []):
+        s_item = str(item).strip()
+        if s_item and s_item not in excl_items:
+            excl_items.append(s_item)
+    exclusions_text = "、".join(excl_items) + "。" if excl_items else "换脸、穿模、背景音乐、对白字幕、水印。"
 
     has_any_quote = any(bool(s.get("quotes")) for s in (group.get("shots") or []))
     voice_consistency = (
-        "说话人与参考音频一一对应，未开口人物自然闭口聆听；"
+        "说话人与参考音频一一对应，未开口人物保持自然闭口聆听。"
         if has_any_quote
-        else "本组全程无台词无旁白，在场人物双唇自然轻合不开口说话；"
+        else "本组全程纯无声表演，在场人物双唇保持自然轻合。"
     )
 
     mapping = {
@@ -531,7 +571,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
         "额外风格说明": extra_style,
         "统一环境底音": ambient_clause,
         "人声一致说明": voice_consistency,
-        "额外排除说明": extra_neg_clause,
+        "排除内容列表": exclusions_text,
     }
     return UnicodeTemplate(tpl_text).substitute(mapping).strip()
 
@@ -543,6 +583,7 @@ def render_episode_markdown(
     tpl_direct: str,
     scene_diagrams: dict[str, str],
     audit_rec: dict | None = None,
+    dual_variant: bool = False,
 ) -> str:
     """将整集所有信息（上传顺序 + 可一键复制的直投提示词 + 锚点核对表 + 审片记录）合并渲染为单一《分镜.md》。"""
     params = effective_params(ruleset, doc)
@@ -589,7 +630,7 @@ def render_episode_markdown(
         img_str = " ｜ ".join(f"`{i['tag']}` → `{i['path']}`（{i['desc']}）" for i in imgs) if imgs else "无图片"
         aud_str = " ｜ ".join(f"`{a['tag']}` → `{a['path']}`（{a['desc']}）" for a in auds) if auds else "无音频"
 
-        direct_prompt = render_direct_group(doc, g, ruleset, tpl_direct)
+        direct_prompt = render_direct_group(doc, g, ruleset, tpl_direct, state_chain_mode=False)
 
         ref_mode = params.get("素材引用模式", "name")
         img_lbl = "本组需上传图片（任意顺序）" if ref_mode == "name" else "按序上传图片"
@@ -606,6 +647,19 @@ def render_episode_markdown(
             "```",
             "",
         ]
+        if dual_variant:
+            chain_prompt = render_direct_group(doc, g, ruleset, tpl_direct, state_chain_mode=True)
+            gb.extend([
+                "<details>",
+                "<summary>展开查看：无时间码状态链版（高光微表演精修 / 交叉剪辑用）</summary>",
+                "",
+                "```text",
+                chain_prompt,
+                "```",
+                "",
+                "</details>",
+                "",
+            ])
         group_direct_blocks.append("\n".join(gb))
 
         tb = [

@@ -253,7 +253,7 @@ def cmd_prepare(args) -> int:
             "source_path": str(source),
             "source_sha256": sha256_file(source),
             "created_at": now_iso(),
-            "schema_version": "2.0",
+            "schema_version": "3.0",
             "compiler_version": "2.0.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
@@ -382,7 +382,12 @@ def verify_partial_lock(current_doc: dict, lock_from_dir: str | None, editable_g
 
 # ---------------- Internal Build Staging ----------------
 
-def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_groups: str | None = None) -> tuple[int, dict]:
+def _run_build_pipeline(
+    workdir: Path,
+    lock_from: str | None = None,
+    editable_groups: str | None = None,
+    dual_variant: bool = False,
+) -> tuple[int, dict]:
     sb_path = workdir / "分镜.sb.json"
     if not sb_path.is_file():
         return 2, {"ok": False, "exit": 2, "message": f"找不到 {sb_path}"}
@@ -424,7 +429,9 @@ def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_gr
 
     staging.mkdir(parents=True, exist_ok=True)
     diag_map = core_diagram.render_all_diagrams(doc, staging / "调度图")
-    episode_md = core_renderer.render_episode_markdown(doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=None)
+    episode_md = core_renderer.render_episode_markdown(
+        doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=None, dual_variant=dual_variant
+    )
     (staging / "分镜.md").write_text(episode_md, encoding="utf-8")
 
     packet_md = core_renderer.render_auditor_packet(doc, sb_hash, findings.soft)
@@ -456,7 +463,7 @@ def _run_build_pipeline(workdir: Path, lock_from: str | None = None, editable_gr
 
 def cmd_build(args) -> int:
     workdir = Path(args.dir).resolve()
-    code, payload = _run_build_pipeline(workdir, args.lock_from, args.editable_groups)
+    code, payload = _run_build_pipeline(workdir, args.lock_from, args.editable_groups, dual_variant=bool(args.dual_variant))
     stream = sys.stdout if code == 0 else sys.stderr
     print(json.dumps(payload, ensure_ascii=False, indent=2), file=stream)
     return code
@@ -520,7 +527,8 @@ def render_audit_markdown(rec: dict) -> str:
 
 def cmd_publish(args) -> int:
     workdir = Path(args.dir).resolve()
-    code, payload = _run_build_pipeline(workdir, args.lock_from, args.editable_groups)
+    dual = bool(args.dual_variant)
+    code, payload = _run_build_pipeline(workdir, args.lock_from, args.editable_groups, dual_variant=dual)
     if code != 0:
         print(json.dumps(payload, ensure_ascii=False, indent=2), file=sys.stderr)
         return code
@@ -564,7 +572,9 @@ def cmd_publish(args) -> int:
                     skey = str(g["scene"])
                     diag_map[skey] = core_diagram.diagram_filename(skey)
 
-        final_md = core_renderer.render_episode_markdown(doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=audit_rec)
+        final_md = core_renderer.render_episode_markdown(
+            doc, ruleset, tpl_main, tpl_direct, diag_map, audit_rec=audit_rec, dual_variant=dual
+        )
         (pub_tmp / "分镜.md").write_text(final_md, encoding="utf-8")
         atomic_publish(pub_tmp, final_dir)
     except Exception as exc:
@@ -612,10 +622,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_crop.add_argument("--box", default=None, help="可选归一化裁剪框 x1,y1,x2,y2（默认自动识别横竖板）")
     p_crop.set_defaults(func=cmd_crop_portrait)
 
-    p_build = sub.add_parser("build", help="自动归一化并运行 37 条机器硬门，生成待审草稿与《审片焦点包.md》")
+    p_build = sub.add_parser("build", help="自动归一化并运行 47 条机器硬门，生成待审草稿与《审片焦点包.md》")
     p_build.add_argument("--dir", required=True, help="工作目录（含 分镜.sb.json）")
     p_build.add_argument("--lock-from", default=None, help="局部返修基线目录（锁定非编辑组不动）")
     p_build.add_argument("--editable-groups", default=None, help="允许修改的组号，逗号分隔如 3 或 2,4")
+    p_build.add_argument("--dual-variant", action="store_true", help="可选：在时间码版下方附带无时间码状态链版（高光精修/交叉剪辑用）")
     p_build.set_defaults(func=cmd_build)
 
     p_pub = sub.add_parser("publish", help="核验审片通过且哈希一致后，原子输出最终直投提示词与调度图")
@@ -623,6 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--out", default=None, help="产出目录（默认 产出/剧名/第XX集/vNN）")
     p_pub.add_argument("--lock-from", default=None, help="局部返修基线目录")
     p_pub.add_argument("--editable-groups", default=None, help="允许修改的组号")
+    p_pub.add_argument("--dual-variant", action="store_true", help="可选：在时间码版下方附带无时间码状态链版")
     p_pub.set_defaults(func=cmd_publish)
 
     return ap

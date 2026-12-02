@@ -1070,7 +1070,12 @@ def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
 
 def _is_v2_doc(doc: dict) -> bool:
     ver = str((doc.get("meta") or {}).get("schema_version") or "").strip()
-    return ver.startswith("2.")
+    return ver.startswith("2.") or ver.startswith("3.")
+
+
+def _is_v3_doc(doc: dict) -> bool:
+    ver = str((doc.get("meta") or {}).get("schema_version") or "").strip()
+    return ver.startswith("3.")
 
 
 def check_performance_and_vocal_v2_guard(rule, params, doc, unit, find: Findings):
@@ -1175,6 +1180,171 @@ def check_shot_staging_and_anti_teleport_guard(rule, params, doc, unit, find: Fi
                 )
 
 
+def check_positive_visual_discipline_guard(rule, params, doc, unit, find: Findings):
+    """N-20：Seedance 2.5 纯正向语言纪律——事件脚本正文禁防御否定词、反比喻词与瞳孔虹膜颜色。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    prose = " ".join(
+        str(shot.get(k) or "").strip()
+        for k in ("pre_beat", "action", "residue")
+        if shot.get(k)
+    )
+    if not prose:
+        return
+
+    defensive_words = params.get("defensive_words") or []
+    for w in defensive_words:
+        if w and w in prose:
+            find.add_hard(
+                "defensive_negative_in_prose",
+                f"{where} 动作正文包含防御否定词「{w}」（模型不读否定词，请改写为正向物理事实并将禁令移入 extra_exclusions / 排除内容）",
+                rule["id"], where,
+            )
+            break
+
+    m_en_neg = re.search(r"(?<![A-Za-z])(never|don't|do not|avoid|forbid|forbidden)(?![A-Za-z])", prose, re.IGNORECASE)
+    if m_en_neg:
+        find.add_hard(
+            "defensive_negative_in_prose",
+            f"{where} 动作正文包含英文否定防御词「{m_en_neg.group(0)}」（请改写为正向视觉事实）",
+            rule["id"], where,
+        )
+
+    metaphor_words = params.get("metaphor_words") or []
+    hit_meta = next((w for w in metaphor_words if w and w in prose), None)
+    if not hit_meta:
+        m_like = re.search(r"像[^，。；\s]{1,8}(一样|一般|似的)", prose)
+        if m_like:
+            hit_meta = m_like.group(0)
+    if hit_meta:
+        find.add_hard(
+            "metaphor_in_prose",
+            f"{where} 动作正文包含比喻词「{hit_meta}」（反比喻铁律：直接描写肉眼可见的物理事实）",
+            rule["id"], where,
+        )
+
+    m_eye_zh = re.search(r"(蓝|绿|紫|金|琥珀|赤|血红|银|灰|棕|碧|湛蓝|翠绿|金色|棕色)(色)?(瞳孔|虹膜|眼眸|眼珠|双眼)", prose)
+    m_eye_en = re.search(r"\b(blue|green|amber|golden|violet|crimson|red|silver|hazel)\s+(eyes|irises|pupils)\b", prose, re.IGNORECASE)
+    if m_eye_zh or m_eye_en:
+        tok = m_eye_zh.group(0) if m_eye_zh else m_eye_en.group(0)
+        find.add_hard(
+            "eye_color_in_prose",
+            f"{where} 动作正文描写了瞳孔/虹膜颜色「{tok}」（反眼色铁律：外貌已由参考图锚定，正文只写视线落点与眼睑张力）",
+            rule["id"], where,
+        )
+
+
+def check_age_filter_safety_guard(rule, params, doc, unit, find: Findings):
+    """N-21：即梦/Seedance 防拒稿年龄词扫描（仅扫描画面视觉正文，不误杀台词对白）。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    prose = " ".join(
+        str(shot.get(k) or "").strip()
+        for k in ("pre_beat", "action", "residue", "staging", "composition")
+        if shot.get(k)
+    )
+    if not prose:
+        return
+
+    en_words = [re.escape(str(w).strip()) for w in (params.get("en_age_words") or []) if str(w).strip()]
+    if en_words:
+        m_en = re.search(r"(?<![A-Za-z])(" + "|".join(en_words) + r")(?![A-Za-z])", prose, re.IGNORECASE)
+        if m_en:
+            find.add_hard(
+                "age_filter_risk",
+                f"{where} 画面正文包含即梦审核高危英文年龄词「{m_en.group(0)}」（请改用服装/身份物理特征描写以防拒稿）",
+                rule["id"], where,
+            )
+
+    zh_words = params.get("zh_age_words") or []
+    for w in zh_words:
+        if w and w in prose:
+            find.add_hard(
+                "age_filter_risk",
+                f"{where} 画面正文包含高危低龄词「{w}」（请改用具体服装/身份特征描写以防平台风控拦截）",
+                rule["id"], where,
+            )
+            break
+
+
+def check_abstract_emotion_and_overload_guard(rule, params, doc, unit, find: Findings):
+    """N-22：脸部微表情与情绪硬门——禁裸写抽象情绪词，监控单镜通道过载。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    prose = " ".join(
+        str(shot.get(k) or "").strip()
+        for k in ("pre_beat", "action", "residue")
+        if shot.get(k)
+    )
+    if not prose:
+        return
+
+    for w in (params.get("abstract_emotions") or []):
+        if w and w in prose:
+            find.add_hard(
+                "abstract_emotion_bare",
+                f"{where} 动作正文裸写了抽象情绪词「{w}」（请查《人物微表情与情绪表演字典.md》替换为可观测肌肉拮抗与呼吸/视线微动）",
+                rule["id"], where,
+            )
+            break
+
+    channel_patterns = [
+        r"(眼睑|眼神|目光|视线|眨眼|瞳孔|眼眶)",
+        r"(眉梢|眉心|眉头|双眉|挑眉)",
+        r"(鼻翼|鼻尖|鼻腔|颧肌)",
+        r"(嘴角|双唇|下唇|唇线|启唇)",
+        r"(下颌|咬肌|齿关|喉结|喉头|吞咽)",
+        r"(胸口|胸腔|呼吸|吸气|吐气|屏息|肩线|肩膀)",
+        r"(指尖|指节|手指|手掌|拇指|手背)",
+    ]
+    hit_channels = sum(1 for pat in channel_patterns if re.search(pat, prose))
+    if hit_channels >= 5:
+        find.add_soft(
+            "performance_channel_overload",
+            f"{where} 单镜同时堆叠了 {hit_channels} 个表演通道，易引发五官过载；建议遵循「1主动作+1-2支撑通道」精简",
+            rule["id"], where,
+        )
+
+
+def check_static_camera_and_rhythm_guard(rule, params, doc, unit, find: Findings):
+    """N-23：短剧视感与动感节奏——拦截连续过多固定镜头，提醒微运镜与侧45度机位多样性。"""
+    group = unit["group"]
+    shots = group.get("shots") or []
+    if not shots:
+        return
+    gid = group.get("n") or group.get("id")
+    where = f"G{gid}"
+    max_consec = int(params.get("max_consecutive_static", 2))
+    static_re = re.compile(r"^(固定|固定机位|固定镜头|静止|定机|静态)?[。，\s]*$")
+
+    consec = 0
+    max_seen = 0
+    static_count = 0
+    for s in shots:
+        mv = str(s.get("camera_move") or "").strip()
+        if static_re.match(mv):
+            consec += 1
+            static_count += 1
+            if consec > max_seen:
+                max_seen = consec
+        else:
+            consec = 0
+
+    if max_seen > max_consec:
+        emit = find.add_hard if _is_v3_doc(doc) else find.add_soft
+        emit(
+            "consecutive_static_shots_exceeded",
+            f"{where} 连续出现 {max_seen} 镜完全固定镜头（上限 {max_consec} 镜），易产生呆板静帧感；请穿插缓推/微移/手持呼吸微晃",
+            rule["id"], where,
+        )
+    elif len(shots) >= 4 and (static_count / len(shots)) > 0.5:
+        find.add_soft(
+            "static_ratio_high",
+            f"{where} 固定镜头占比偏高（{static_count}/{len(shots)}），建议常态引入微运镜与侧45°机位增强短剧视感",
+            rule["id"], where,
+        )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1218,6 +1388,10 @@ CHECKS = {
     "first_principles_continuity_guard": check_first_principles_continuity_guard,
     "performance_and_vocal_v2_guard": check_performance_and_vocal_v2_guard,
     "shot_staging_and_anti_teleport_guard": check_shot_staging_and_anti_teleport_guard,
+    "positive_visual_discipline_guard": check_positive_visual_discipline_guard,
+    "age_filter_safety_guard": check_age_filter_safety_guard,
+    "abstract_emotion_and_overload_guard": check_abstract_emotion_and_overload_guard,
+    "static_camera_and_rhythm_guard": check_static_camera_and_rhythm_guard,
 }
 
 

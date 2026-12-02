@@ -4,9 +4,9 @@
 功能：
 1. 自动检查并安装 Pillow 图像依赖（唯一外部依赖）；
 2. 将技能包安装到当前电脑的 ~/.agents/skills/短剧分镜编译（若当前脚本已在该目录则原地校验）；
-3. 自动同步挂载到 Claude Code (~/.claude/skills)、Codex (~/.codex/skills)、DSH (~/.dsh/skills)；
+3. 自动同步挂载到 Antigravity (~/.gemini/config/skills)、Claude Code (~/.claude/skills)、Codex (~/.codex/skills)、DSH (~/.dsh/skills)；
    Windows 优先使用目录联接（mklink /J，四端实时共享同一真源），macOS/Linux 使用软链接，失败则回退为完整复制；
-4. 自动执行 55 项全量回归测试验收，确保新电脑立即可用。
+4. 自动执行 71 项全量回归测试验收，确保新电脑立即可用。
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 HOME = Path.home()
 CANONICAL_DIR = HOME / ".agents" / "skills" / SKILL_NAME
 MOUNT_TARGETS = [
+    HOME / ".gemini" / "config" / "skills" / SKILL_NAME,
     HOME / ".claude" / "skills" / SKILL_NAME,
     HOME / ".codex" / "skills" / SKILL_NAME,
     HOME / ".dsh" / "skills" / SKILL_NAME,
@@ -96,14 +97,14 @@ def main() -> int:
         mode = link_or_copy(CANONICAL_DIR, target)
         print(f"  - {target} [{mode}]")
 
-    print("[4/4] 正在运行 55 项全量回归测试验收...")
+    print("[4/4] 正在运行 71 项全量回归测试验收...")
     test_script = CANONICAL_DIR / "tests" / "run_tests.py"
     proc = subprocess.run([sys.executable, str(test_script)], text=True)
     if proc.returncode != 0:
         print("× 自检未通过，请检查上方报错信息。", file=sys.stderr)
         return 1
 
-    print("\n√ 安装与 55 项门禁自检全部通过！")
+    print("\n√ 安装与 71 项门禁自检全部通过！")
     print(f"  主安装路径：{CANONICAL_DIR}")
     print("  已支持终端：Antigravity / Claude Code / Codex / DSH")
     return 0

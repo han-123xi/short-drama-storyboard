@@ -489,19 +489,20 @@ def main() -> int:
                 p_ok_pub.returncode == 0
                 and (out_dir / "分镜.md").is_file()
                 and (out_dir / "用户原有文件.txt").is_file()
-                and md_body.count("低频悬疑氛围铺底音") >= 2
+                and "【排除内容】" in md_body
+                and "低频悬疑氛围铺底音" in md_body
                 and "【参考素材职责】" in md_body
                 and "@拉斐尔用于拉斐尔的五官" in md_body
                 and "棚拍灰底与均匀柔光" in md_body
                 and "（无BGM）" not in md_body
-                and "无背景音乐、无BGM" in md_body
+                and "背景音乐、BGM" in md_body
                 and "@客厅用于客厅的空间布局" in md_body
                 and "音色参考@拉斐尔音色" in md_body
                 and "不采用图中无关人物" in md_body
                 and "使用英语说：{Three years, and you still ask me every day.}" in md_body
                 and "音效：<金属表扣轻碰茶几玻璃声>" in md_body
-                and "人物不直视镜头" in md_body
-                and "多余背包、挎包或杂物" in md_body
+                and "人物直视镜头" in md_body
+                and "凭空多出背包挎包杂物" in md_body
                 and not (out_dir / "直投").exists()
                 and not (out_dir / "审阅稿.md").exists()
                 and not (out_dir / "检查结果.json").exists()
@@ -576,10 +577,10 @@ def main() -> int:
             ),
         })
         results.append({
-            "case": "prepare_emits_schema_v2",
-            "expected": "schema_version=2.0",
+            "case": "prepare_emits_schema_v3",
+            "expected": "schema_version=3.0",
             "exit": p_prep.returncode,
-            "ok": p_prep.returncode == 0 and (prep_doc.get("meta") or {}).get("schema_version") == "2.0",
+            "ok": p_prep.returncode == 0 and (prep_doc.get("meta") or {}).get("schema_version") == "3.0",
         })
 
         # 6) AES-04（抿嘴与正文括号）与 AES-05（JOB 并发密度过载）软告警验证（不阻断 exit 0）
@@ -705,6 +706,118 @@ def main() -> int:
             "expected": "EXIT_0",
             "exit": p_v1.returncode,
             "ok": p_v1.returncode == 0,
+        })
+
+        # 8) v3.0 专项硬门与双版本输出回归测试（N-20~N-23 + --dual-variant）
+        d_v3 = copy.deepcopy(d_v2)
+        d_v3["meta"]["schema_version"] = "3.0"
+        d_v3["groups"][0]["shots"][0]["camera_move"] = "极缓微推"
+        d_v3["groups"][0]["shots"][1]["camera_move"] = "手持呼吸微晃"
+        d_v3["groups"][0]["shots"][2]["camera_move"] = "固定"
+
+        # 8.1 正文防御否定词硬门
+        v3_neg_dir = tmp_root / "v3_bad_neg"
+        v3_neg_dir.mkdir(parents=True, exist_ok=True)
+        d_neg = copy.deepcopy(d_v3)
+        d_neg["groups"][0]["shots"][0]["action"] = "拉斐尔手指轻敲茶几边沿，不要转头看镜头"
+        (v3_neg_dir / "分镜.sb.json").write_text(json.dumps(d_neg, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_neg = run_sb(["build", "--dir", str(v3_neg_dir)])
+        results.append({
+            "case": "v3_blocks_defensive_negative_in_prose",
+            "expected": "defensive_negative_in_prose",
+            "exit": p_neg.returncode,
+            "ok": p_neg.returncode == 1 and "defensive_negative_in_prose" in extract_hard_codes(p_neg),
+        })
+
+        # 8.2 反比喻硬门
+        v3_meta_dir = tmp_root / "v3_bad_metaphor"
+        v3_meta_dir.mkdir(parents=True, exist_ok=True)
+        d_meta = copy.deepcopy(d_v3)
+        d_meta["groups"][0]["shots"][0]["pre_beat"] = "眼神仿佛冰刃一般扫过茶几"
+        (v3_meta_dir / "分镜.sb.json").write_text(json.dumps(d_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_meta = run_sb(["build", "--dir", str(v3_meta_dir)])
+        results.append({
+            "case": "v3_blocks_metaphor_in_prose",
+            "expected": "metaphor_in_prose",
+            "exit": p_meta.returncode,
+            "ok": p_meta.returncode == 1 and "metaphor_in_prose" in extract_hard_codes(p_meta),
+        })
+
+        # 8.3 反眼色硬门
+        v3_eye_dir = tmp_root / "v3_bad_eye_color"
+        v3_eye_dir.mkdir(parents=True, exist_ok=True)
+        d_eye = copy.deepcopy(d_v3)
+        d_eye["groups"][0]["shots"][0]["pre_beat"] = "蓝色瞳孔微缩，视线落向画右"
+        (v3_eye_dir / "分镜.sb.json").write_text(json.dumps(d_eye, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_eye = run_sb(["build", "--dir", str(v3_eye_dir)])
+        results.append({
+            "case": "v3_blocks_eye_color_in_prose",
+            "expected": "eye_color_in_prose",
+            "exit": p_eye.returncode,
+            "ok": p_eye.returncode == 1 and "eye_color_in_prose" in extract_hard_codes(p_eye),
+        })
+
+        # 8.4 即梦高危年龄词防拒稿硬门
+        v3_age_dir = tmp_root / "v3_bad_age"
+        v3_age_dir.mkdir(parents=True, exist_ok=True)
+        d_age = copy.deepcopy(d_v3)
+        d_age["groups"][0]["shots"][0]["action"] = "young boy抬手放下腕表在茶几中央"
+        (v3_age_dir / "分镜.sb.json").write_text(json.dumps(d_age, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_age = run_sb(["build", "--dir", str(v3_age_dir)])
+        results.append({
+            "case": "v3_blocks_age_filter_risk_en",
+            "expected": "age_filter_risk",
+            "exit": p_age.returncode,
+            "ok": p_age.returncode == 1 and "age_filter_risk" in extract_hard_codes(p_age),
+        })
+
+        # 8.5 裸写抽象情绪词硬门
+        v3_emo_dir = tmp_root / "v3_bad_abstract_emo"
+        v3_emo_dir.mkdir(parents=True, exist_ok=True)
+        d_emo = copy.deepcopy(d_v3)
+        d_emo["groups"][0]["shots"][0]["action"] = "拉斐尔非常愤怒地把金属腕表放到茶几面上"
+        (v3_emo_dir / "分镜.sb.json").write_text(json.dumps(d_emo, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_emo = run_sb(["build", "--dir", str(v3_emo_dir)])
+        results.append({
+            "case": "v3_blocks_abstract_emotion_bare",
+            "expected": "abstract_emotion_bare",
+            "exit": p_emo.returncode,
+            "ok": p_emo.returncode == 1 and "abstract_emotion_bare" in extract_hard_codes(p_emo),
+        })
+
+        # 8.6 连续 3 镜固定镜头硬门（v3 生效）
+        v3_static_dir = tmp_root / "v3_bad_static"
+        v3_static_dir.mkdir(parents=True, exist_ok=True)
+        d_st = copy.deepcopy(d_v3)
+        for s in d_st["groups"][0]["shots"]:
+            s["camera_move"] = "固定"
+        (v3_static_dir / "分镜.sb.json").write_text(json.dumps(d_st, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_st = run_sb(["build", "--dir", str(v3_static_dir)])
+        results.append({
+            "case": "v3_blocks_consecutive_static_shots",
+            "expected": "consecutive_static_shots_exceeded",
+            "exit": p_st.returncode,
+            "ok": p_st.returncode == 1 and "consecutive_static_shots_exceeded" in extract_hard_codes(p_st),
+        })
+
+        # 8.7 --dual-variant 双版本渲染验证（同时输出时间码版与无时间码状态链版）
+        v3_dual_dir = tmp_root / "v3_dual_ok"
+        v3_dual_dir.mkdir(parents=True, exist_ok=True)
+        (v3_dual_dir / "分镜.sb.json").write_text(json.dumps(d_v3, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_dual = run_sb(["build", "--dir", str(v3_dual_dir), "--dual-variant"])
+        dual_md = (v3_dual_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_dual.returncode == 0 else ""
+        results.append({
+            "case": "v3_dual_variant_renders_state_chain",
+            "expected": "EXIT_0_DUAL",
+            "exit": p_dual.returncode,
+            "ok": (
+                p_dual.returncode == 0
+                and "无时间码状态链版" in dual_md
+                and "起始：" in dual_md
+                and "演进：" in dual_md
+                and "末态：" in dual_md
+                and "【排除内容】" in dual_md
+            ),
         })
 
         failed = [r for r in results if not r["ok"]]
