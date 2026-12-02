@@ -1,8 +1,8 @@
 {
-  "version": "1.6.0",
-  "ruleset_id": "short-drama-sb-v1.6",
+  "version": "1.7.0",
+  "ruleset_id": "short-drama-sb-v1.7",
   "project": "短剧分镜编译 · Seedance 2.5 一次成片引擎",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-02",
   "params": {
     "默认风格": "short-drama-real",
     "目标模型": "Seedance 2.5",

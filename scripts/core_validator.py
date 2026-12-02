@@ -1036,6 +1036,37 @@ def run_aesthetic_checks(doc: dict, ruleset: dict, find: Findings) -> None:
         if key_noun and len(key_noun) <= 10 and script_blob.strip() and key_noun not in script_blob:
             find.add_hard("motif_prop_invented", f"母题物件「{key_noun}」既不在登记道具中，也未在原剧本出现（严禁凭空加戏造道具）", "AES-03", "visual_design")
 
+    # AES-04（soft）：微表演与频道卫生提示（亚洲角色抿嘴提醒 + action 正文括号/方括号防误触发）
+    lip_press_re = re.compile(r"抿嘴|双唇紧抿|嘴唇抿")
+    action_bracket_re = re.compile(r"（[^）]{1,30}）|【[^】]{1,30}】")
+    heavy_motion_re = re.compile(r"推搡|夺过|摔碎|挥掌|抽打|撞击|跌倒|抱坐")
+    micro_cue_re = re.compile(r"瞳孔|眼睑|睫毛|鼻翼|喉结|咬肌|泪膜|微颤")
+    for g in doc.get("groups") or []:
+        gl = f"G{g.get('n')}"
+        for s in g.get("shots") or []:
+            where = f"{gl}S{s.get('n')}"
+            act = str(s.get("action") or "")
+            if lip_press_re.search(act):
+                find.add_soft(
+                    "asian_lip_press_warning",
+                    f"{where} 动作含「抿嘴/紧抿」（若为亚洲角色极易出深唇纹或嘟嘴，建议改为喉结滚动/下颌咬肌微绷/视线移开；欧美角色可酌情保留）",
+                    "AES-04", where,
+                )
+            if action_bracket_re.search(act):
+                find.add_soft(
+                    "action_channel_bracket_risk",
+                    f"{where} 动作正文含圆括号或方括号，易误触发 Seedance 音乐（）/字幕【】通道，建议改为纯陈述句",
+                    "AES-04", where,
+                )
+            # AES-05（soft）：并发语义密度与 JOB 切分提示
+            clauses = [c.strip() for c in re.split(r"[，,；;。]", act) if c.strip()]
+            if len(clauses) > 4 and heavy_motion_re.search(act) and micro_cue_re.search(act):
+                find.add_soft(
+                    "job_density_overload",
+                    f"{where} 单镜同时混合强物理动作与高精微表情且分句偏多（{len(clauses)}段），建议按 JOB 拆镜以免算力互相抢占",
+                    "AES-05", where,
+                )
+
 
 CHECKS = {
     "min_count": check_min_count,

@@ -492,6 +492,9 @@ def main() -> int:
                 and md_body.count("低频悬疑氛围铺底音") >= 2
                 and "【参考素材职责】" in md_body
                 and "@拉斐尔用于拉斐尔的五官" in md_body
+                and "棚拍灰底与均匀柔光" in md_body
+                and "（无BGM）" not in md_body
+                and "无背景音乐、无BGM" in md_body
                 and "@客厅用于客厅的空间布局" in md_body
                 and "音色参考@拉斐尔音色" in md_body
                 and "不采用图中无关人物" in md_body
@@ -571,6 +574,34 @@ def main() -> int:
                 and "维托里客厅" in (prep_doc.get("assets", {}).get("场景") or {})
                 and bool((prep_doc.get("notes") or {}).get("prev_episode_handoff"))
             ),
+        })
+
+        # 6) AES-04（抿嘴与正文括号）与 AES-05（JOB 并发密度过载）软告警验证（不阻断 exit 0）
+        soft_dir = tmp_root / "soft_aes_checks"
+        soft_dir.mkdir(parents=True, exist_ok=True)
+        d_soft = copy.deepcopy(base)
+        d_soft["groups"][0]["shots"][0]["action"] = "拉斐尔摘下金属腕表轻放在茶几面上，突然抿嘴并（略带压迫感）推搡对方，瞳孔微缩，咬肌紧绷，喉结滚动，手指发抖"
+        (soft_dir / "分镜.sb.json").write_text(json.dumps(d_soft, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_soft = run_sb(["build", "--dir", str(soft_dir)])
+        soft_out = json.loads(p_soft.stdout) if p_soft.returncode == 0 else {}
+        soft_codes = {w.get("code") for w in (soft_out.get("soft_warnings") or [])}
+        results.append({
+            "case": "aes_04_lip_press_soft_warning",
+            "expected": "asian_lip_press_warning",
+            "exit": p_soft.returncode,
+            "ok": p_soft.returncode == 0 and "asian_lip_press_warning" in soft_codes,
+        })
+        results.append({
+            "case": "aes_04_action_bracket_soft_warning",
+            "expected": "action_channel_bracket_risk",
+            "exit": p_soft.returncode,
+            "ok": p_soft.returncode == 0 and "action_channel_bracket_risk" in soft_codes,
+        })
+        results.append({
+            "case": "aes_05_job_density_soft_warning",
+            "expected": "job_density_overload",
+            "exit": p_soft.returncode,
+            "ok": p_soft.returncode == 0 and "job_density_overload" in soft_codes,
         })
 
         failed = [r for r in results if not r["ok"]]

@@ -302,7 +302,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
     for r in group.get("image_refs") or []:
         kind = r.get("kind")
         if kind == "character":
-            duty_lines.append(f"{r['tag']}用于{r['name']}的五官、发型与服装造型，不采用原图背景、多视角排版边框与文字标注。")
+            duty_lines.append(f"{r['tag']}用于{r['name']}的五官、发型与服装造型，不采用原图背景、棚拍灰底与均匀柔光、多视角排版边框与文字标注。")
         elif kind == "composite_scene":
             duty_lines.append(f"{r['tag']}用于{r['name']}的多人实景定妆站位关系、空间结构、家具固定位置与光线方向，不采用图中无关文字标注。")
         elif kind == "scene":
@@ -429,7 +429,7 @@ def render_direct_group(doc: dict, group: dict, ruleset: dict, tpl_text: str) ->
             else:
                 need_silent = onscreen_total > 1
             if need_silent:
-                silent_clause = " 同画面未开口人物双唇自然轻合，随对方每句台词实时消化并流露克制而清晰的眼神、呼吸与微表情受击反应。"
+                silent_clause = " 同画面未开口人物双唇自然轻合，视线锁住对方并在台词中段实时消化，流露克制而清晰的眼睑、呼吸与喉结微动。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
