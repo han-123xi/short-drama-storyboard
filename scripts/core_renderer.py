@@ -499,7 +499,7 @@ def render_direct_group(
                 q_lang = lang_default
             lang_phrase = "使用英语" if q_lang == "en" else ""
             if vtype == "OS":
-                q_parts.append(f"{spk}（{delivery}{ref_hint}，画面内双唇闭合不开口）{lang_phrase}内心独白画外音：{{{txt}}}")
+                q_parts.append(f"{spk}（{delivery}{ref_hint}，画面内保持双唇闭合）{lang_phrase}内心独白画外音：{{{txt}}}")
             elif vtype == "VO":
                 q_parts.append(f"{spk}（{delivery}{ref_hint}，电话/画外音，人物不入画）{lang_phrase}画外音说：{{{txt}}}")
             else:
