@@ -337,6 +337,24 @@ def _compose_shot_performance(shot: dict, positions: dict) -> str:
     return "，".join(segs)
 
 
+def _compact_shot_lighting(shot_light: str, group_light_base: str) -> str:
+    """单镜光影减噪（v3.1）：当整组已有全局实景主光源（lighting_base）且单镜光影为冗长重复套话时自动省去，
+    仅保留特殊局部光（材质光/逆光/剪影/暗影变化/反光等），把 Seedance 2.5 注意力预算还给人物表演。"""
+    s = str(shot_light or "").strip()
+    if not s:
+        return ""
+    base = str(group_light_base or "").strip()
+    if not base:
+        return s
+    special_markers = ("材质", "逆光", "剪影", "轮廓", "反光", "光斑", "闪光", "屏幕光", "烛光", "车灯", "警灯", "暗", "冷光", "暖光", "侧光")
+    boilerplate_markers = ("均匀塑造人物立体骨相", "面部受光通透", "眼神光清亮", "自然漫反射")
+    if any(m in s for m in boilerplate_markers) and not any(k in s for k in ("材质", "警灯", "屏幕光", "烛光", "闪光")):
+        return ""
+    if s == base or (len(s) >= 24 and base[:8] in s and not any(k in s for k in special_markers)):
+        return ""
+    return s
+
+
 def render_direct_group(
     doc: dict,
     group: dict,
@@ -447,15 +465,17 @@ def render_direct_group(
 
     shot_lines = []
     onscreen_total = len(group.get("present") or [])
+    group_light_base = str(group.get("lighting_base") or "").strip()
     for shot in group.get("shots") or []:
         t0 = core_diagram.fmt_seconds(shot.get("start", 0))
         t1 = core_diagram.fmt_seconds(shot.get("end", 0))
+        shot_light = _compact_shot_lighting(shot.get("lighting") or "", group_light_base)
         cam_parts = [
             str(shot.get("scale") or "").strip(),
             str(shot.get("angle") or "").strip(),
             str(shot.get("lens") or "").strip(),
             str(shot.get("composition") or "").strip(),
-            str(shot.get("lighting") or "").strip(),
+            shot_light,
             str(shot.get("camera_move") or "").strip(),
         ]
         cam_str = "，".join(p.rstrip("，。；") for p in cam_parts if p).strip()
@@ -494,7 +514,7 @@ def render_direct_group(
             else:
                 need_silent = onscreen_total > 1
             if need_silent:
-                silent_clause = " 同画面未开口人物双唇自然轻合，视线锁住对方并在台词中段实时消化，流露克制而清晰的眼睑、呼吸与喉结微动。"
+                silent_clause = " 同画面未开口人物双唇自然轻合，视线锁住对方并在台词中段错峰流露眼神、眉峰与身体微动反应。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
@@ -737,16 +757,29 @@ def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str
     """生成喂给只读审片子代理的极简《审片焦点包.md》（仅存于工作目录 .build_staging）。"""
     meta = doc.get("meta") or {}
     notes = (doc.get("notes") or {}).get("user_requirements") or []
+    char_acting = doc.get("character_acting") or {}
     lines = [
         f"# 审片焦点包：《{meta.get('剧名', '')}》{meta.get('集数', '')}（{meta.get('版本', 'v01')}）",
         "",
         f"- **当前草稿 SHA-256（写入 审片记录.json 的 sb_sha256）**：`{sb_sha256}`",
         f"- **原剧本路径**：`{meta.get('source_path', '')}`",
+        f"- **人物表演手册路径**：`{meta.get('acting_manual_path', '') or '未单独挂接（按默认性格与配角功能演技库核查）'}`",
         f"- **组数 / 总时长**：{len(doc.get('groups') or [])} 组 / {core_diagram.fmt_seconds(sum(float(g.get('seconds', 0)) for g in (doc.get('groups') or [])))} 秒",
         "- **本轮用户特殊要求**：" + ("；".join(str(x) for x in notes) if notes else "无额外特殊要求"),
         "",
-        "## 机器软提示（请审片重点关注是否合理）",
     ]
+    if char_acting:
+        lines.append("## 本集全员演技设定（凡开口必有戏，审片逐人核查）")
+        for cname, info in char_acting.items():
+            if isinstance(info, dict):
+                intent = str(info.get("intent") or "未填").strip()
+                rhythm = str(info.get("rhythm") or "未填").strip()
+                avoid = str(info.get("avoid") or "未填").strip()
+                lines.append(f"- **{cname}**：意图={intent} ｜ 节奏与声调={rhythm} ｜ 避雷={avoid}")
+            else:
+                lines.append(f"- **{cname}**：{info}")
+        lines.append("")
+    lines.append("## 机器软提示（请审片重点关注是否合理）")
     if soft_warnings:
         for w in soft_warnings:
             lines.append(f"- `{w.get('rule')}` [{w.get('where')}]：{w.get('message')}")

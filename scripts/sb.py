@@ -244,6 +244,19 @@ def cmd_prepare(args) -> int:
 
     crowd_warning = len(parsed["speakers"]) >= int(params.get("多人定妆合成阈值", 6))
 
+    acting_manual_path = ""
+    if getattr(args, "acting_manual", None):
+        am_p = Path(args.acting_manual).resolve()
+        if am_p.is_file():
+            acting_manual_path = str(am_p)
+    elif source.parent.is_dir():
+        for cand in sorted(source.parent.iterdir()):
+            if cand.is_file() and cand.suffix.lower() in {".md", ".docx", ".txt"} and any(
+                k in cand.name for k in ("表演手册", "演技", "人物设定", "角色表演")
+            ):
+                acting_manual_path = str(cand.resolve())
+                break
+
     doc = {
         "meta": {
             "剧名": title,
@@ -252,9 +265,10 @@ def cmd_prepare(args) -> int:
             "profile": args.profile,
             "source_path": str(source),
             "source_sha256": sha256_file(source),
+            "acting_manual_path": acting_manual_path,
             "created_at": now_iso(),
             "schema_version": "3.0",
-            "compiler_version": "2.0.0",
+            "compiler_version": "3.1.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
         "params": {
@@ -288,6 +302,10 @@ def cmd_prepare(args) -> int:
             "身高比例": "",
         },
         "vo_characters": vo_speakers,
+        "character_acting": {
+            spk: {"intent": "", "rhythm": "", "avoid": ""}
+            for spk in parsed["speakers"]
+        },
         "source_items": parsed["source_items"],
         "source_actions": parsed["source_actions"],
         "positions": {},
@@ -604,6 +622,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--chars", default=None, help="人物图目录或单张/多张人物图路径（支持 角色名=路径）")
     p_prep.add_argument("--props", default=None, help="道具图目录或单张/多张道具图路径（支持 道具名=路径）")
     p_prep.add_argument("--voices", default=None, help="角色参考音频目录或单条音频路径（支持 角色名=路径）")
+    p_prep.add_argument("--acting-manual", default=None, help="可选：全剧《人物表演手册/全员性格演技档案》（.md/.docx，未传时自动探测剧本同目录）")
     p_prep.add_argument("--prev-episode", default=None, help="可选：上一集工作目录或 分镜.sb.json（跨集连戏时自动提取上集末态站位与物品）")
     p_prep.add_argument("--out", required=True, help="工作目录，如 工作/剧名/第01集/v01 或用户指定的任意目录")
     p_prep.add_argument("--title", default=None, help="剧名")

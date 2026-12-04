@@ -820,6 +820,58 @@ def main() -> int:
             ),
         })
 
+        # 8.8 v3.1 单镜重复光影套话自动减噪（保留特写材质光，剔除整组重复面部骨相套话）
+        v31_denoise_dir = tmp_root / "v31_denoise"
+        v31_denoise_dir.mkdir(parents=True, exist_ok=True)
+        d_dn = copy.deepcopy(d_v3)
+        d_dn["groups"][0]["lighting_base"] = "远端落地窗明亮白昼自然天光与顶槽柔光漫反射"
+        d_dn["groups"][0]["shots"][0]["lighting"] = "远端落地窗明亮自然天光与顶槽柔光均匀塑造人物立体骨相，面部受光通透、眼神光清亮"
+        d_dn["groups"][0]["shots"][1]["lighting"] = "自然天光映亮白瓷杯银边材质光泽"
+        d_dn["meta"]["acting_manual_path"] = "C:/demo/acting_manual.md"
+        d_dn["character_acting"] = {"主角": {"intent": "拿回控制权", "rhythm": "先低后重", "avoid": "不站桩"}}
+        (v31_denoise_dir / "分镜.sb.json").write_text(json.dumps(d_dn, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_dn = run_sb(["build", "--dir", str(v31_denoise_dir)])
+        dn_md = (v31_denoise_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_dn.returncode == 0 else ""
+        dn_pkt = (v31_denoise_dir / ".build_staging" / "审片焦点包.md").read_text(encoding="utf-8") if p_dn.returncode == 0 else ""
+        results.append({
+            "case": "v31_shot_lighting_denoise_and_acting_packet",
+            "expected": "EXIT_0_DENOISE",
+            "exit": p_dn.returncode,
+            "ok": (
+                p_dn.returncode == 0
+                and "均匀塑造人物立体骨相" not in dn_md
+                and "白瓷杯银边材质光泽" in dn_md
+                and "本集全员演技设定" in dn_pkt
+                and "acting_manual.md" in dn_pkt
+            ),
+        })
+
+        # 8.9 v3.1 prepare 支持 --acting-manual 并为所有开口角色预建 character_acting 槽位
+        v31_prep_dir = tmp_root / "v31_prep"
+        manual_f = tmp_root / "人物表演手册.md"
+        manual_f.write_text("# 人物表演手册\n", encoding="utf-8")
+        mini_script = tmp_root / "ep01.md"
+        mini_script.write_text("第1集\n1-1 日 内 宴会厅\n女宾客：Since when?\n夏洛特：Take it off.\n", encoding="utf-8")
+        p_prep31 = run_sb([
+            "prepare",
+            "--source", str(mini_script),
+            "--acting-manual", str(manual_f),
+            "--out", str(v31_prep_dir),
+            "--overwrite",
+        ])
+        prep31_doc = json.loads((v31_prep_dir / "分镜.sb.json").read_text(encoding="utf-8")) if p_prep31.returncode == 0 else {}
+        results.append({
+            "case": "v31_prepare_acting_manual_and_character_slots",
+            "expected": "EXIT_0_PREP31",
+            "exit": p_prep31.returncode,
+            "ok": (
+                p_prep31.returncode == 0
+                and str(manual_f.resolve()) == prep31_doc.get("meta", {}).get("acting_manual_path")
+                and "女宾客" in (prep31_doc.get("character_acting") or {})
+                and "夏洛特" in (prep31_doc.get("character_acting") or {})
+            ),
+        })
+
         failed = [r for r in results if not r["ok"]]
         print(json.dumps({
             "total": len(results),
