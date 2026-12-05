@@ -151,6 +151,14 @@ def check_axis_lock(rule, params, doc, unit, find: Findings):
         return
     if any(bad in cam for bad in ("自由越轴", "正反打跨轴", "两侧对切换边")):
         find.add_hard("axis_crossed", f"{where} camera_lock 含有越轴换边表述，违反组内轴线锁", rule["id"], where)
+    # v3.2+：声明了 camera_side 后，画面左右由机位侧确定性推导，camera_lock 里不得再手写具体画面左右
+    if str(group.get("camera_side") or "").strip() and ("画面左" in cam or "画面右" in cam):
+        find.add_hard(
+            "axis_lock_prose_conflicts",
+            f"{where} 已声明 camera_side（机位侧），camera_lock 中不得再手写「画面左/画面右」具体方位，"
+            f"否则与自动推导结果可能相反；请只写机位位置、高度与拍摄侧（如「固定在客厅入口内侧齐胸高度，全组取 A 侧」）",
+            rule["id"], where,
+        )
 
 
 def check_scene_groups(rule, params, doc, unit, find: Findings):
@@ -823,12 +831,19 @@ def check_cross_group_handoff_and_props(rule, params, doc, unit, find: Findings)
                 )
             p_side = str(p_entry.get("screen_side") or "").strip()
             n_side = str(n_entry.get("screen_side") or "").strip()
-            if p_side and n_side and p_side != n_side:
-                find.add_hard(
-                    "handoff_side_flipped",
-                    f"{pair_lbl} 角色「{cname}」发生跨组左右翻转：G{prev_g.get('n')} 末态在「{p_side}」，G{next_g.get('n')} 开场却变成「{n_side}」",
-                    rule["id"], pair_lbl,
-                )
+            p_cam = str(prev_g.get("camera_side") or "A").strip().upper()
+            n_cam = str(next_g.get("camera_side") or "A").strip().upper()
+            cam_flipped = p_cam != n_cam
+            if p_side and n_side:
+                expected = core_renderer._flip_side(p_side) if cam_flipped else p_side
+                if n_side != expected:
+                    find.add_hard(
+                        "handoff_side_flipped",
+                        f"{pair_lbl} 角色「{cname}」跨组画面方位不自洽：G{prev_g.get('n')} 末态在「{p_side}」，"
+                        f"G{next_g.get('n')} 机位侧为 {n_cam}（上组 {p_cam}），开场应为「{expected}」，实际写成「{n_side}」。"
+                        f"请检查 is_flashback/机位侧声明，或把 screen_side 改为与机位侧一致的方位",
+                        rule["id"], pair_lbl,
+                    )
 
 
 EYE_DOWN_RE = re.compile(r"垂眸|闭目|合眼|眼帘低垂|低垂眼眸|垂下眼帘")
@@ -1073,9 +1088,29 @@ def _is_v2_doc(doc: dict) -> bool:
     return ver.startswith("2.") or ver.startswith("3.")
 
 
-def _is_v3_doc(doc: dict) -> bool:
+def _schema_tuple(doc: dict) -> tuple:
     ver = str((doc.get("meta") or {}).get("schema_version") or "").strip()
-    return ver.startswith("3.")
+    parts = []
+    for seg in ver.split("."):
+        try:
+            parts.append(int(seg))
+        except ValueError:
+            break
+    return tuple(parts) if parts else (0, 0)
+
+
+def _is_v3_doc(doc: dict) -> bool:
+    return _schema_tuple(doc) >= (3, 0)
+
+
+def _is_v32_doc(doc: dict) -> bool:
+    """v3.2+ 新增（感知段 perceive / 听者差异化 listen）在 3.2 及以上 schema 生效，旧文档向后兼容。"""
+    return _schema_tuple(doc) >= (3, 2)
+
+
+def _is_v33_doc(doc: dict) -> bool:
+    """v3.3+ 新增（单镜 onscreen 显式声明硬门）在 3.3 及以上 schema 生效，旧文档向后兼容。"""
+    return _schema_tuple(doc) >= (3, 3)
 
 
 def check_performance_and_vocal_v2_guard(rule, params, doc, unit, find: Findings):
@@ -1123,6 +1158,37 @@ def check_performance_and_vocal_v2_guard(rule, params, doc, unit, find: Findings
                 f"{where} 动作「{act}」为空或属于纯站桩说话，须绑定具体物理载体或手部 Business 小动作",
                 rule["id"], where,
             )
+        # v3.2+ 感知段：听到对方信息 → 确认 → 才反应，缺失即为“提线木偶式瞬发反应”
+        if _is_v32_doc(doc) and not str(shot.get("perceive") or "").strip():
+            find.add_hard(
+                "perceive_beat_missing",
+                f"{where} 对白镜头缺少 perceive（接收对方信息后的「注意到→确认→解读」过程），"
+                f"模型会从“决定”直跳“行动”演成木偶；请补一句 15 字内的接收反应",
+                rule["id"], where,
+            )
+
+    # v3.2+ 听者差异化：仅对本镜实际入画的未开口听者校验 character_acting.listen（显式 onscreen 优先，绝不误判单人镜）
+    if _is_v32_doc(doc) and has_spoken:
+        acting_map = doc.get("character_acting") or {}
+        speakers = {
+            str(q.get("speaker") or "").strip()
+            for q in quotes
+            if q.get("speaker") and q.get("voice_type", "对白") == "对白"
+        }
+        has_explicit_onscreen = "onscreen" in shot and isinstance(shot.get("onscreen"), list)
+        if has_explicit_onscreen:
+            onscreen = [str(x).strip() for x in shot["onscreen"] if str(x).strip()]
+        else:
+            onscreen = [str(e.get("name") or "").strip() for e in (group.get("present") or []) if isinstance(e, dict)]
+        listeners = [c for c in onscreen if c and c not in speakers]
+        for cname in listeners:
+            if not str((acting_map.get(cname) or {}).get("listen") or "").strip():
+                find.add_hard(
+                    "listener_reaction_missing",
+                    f"{where} 未开口听者「{cname}」缺少 character_acting.listen（听人说话时的差异化反应），"
+                    f"否则全片听者会被压成同一套模板零件",
+                    rule["id"], where,
+                )
 
 
 def check_shot_staging_and_anti_teleport_guard(rule, params, doc, unit, find: Findings):
@@ -1137,14 +1203,23 @@ def check_shot_staging_and_anti_teleport_guard(rule, params, doc, unit, find: Fi
         end_present = group.get("end_present") or []
         shots = group.get("shots") or []
 
+        first_n = int((shots[0].get("n") if shots else 1) or 1)
         for shot in shots:
             where = f"组{gid}-镜{shot.get('n')}"
             if present and not group.get("is_flashback"):
                 staging_clause = core_renderer._build_shot_staging_clause(group, shot, positions)
-                if not staging_clause:
+                shot_n = int(shot.get("n") or 1)
+                is_moved = bool(shot.get("move_to"))
+                explicit_empty_onscreen = (
+                    "onscreen" in shot
+                    and isinstance(shot.get("onscreen"), list)
+                    and len(shot.get("onscreen") or []) == 0
+                )
+                needs_anchor = ((shot_n == first_n) or is_moved) and not explicit_empty_onscreen
+                if needs_anchor and not staging_clause:
                     emit(
                         "shot_staging_missing",
-                        f"{where} 缺少单镜空间方位锚定（请填写 shot.staging 或在组首 present 补齐 screen_side 与 facing）",
+                        f"{where} 本镜为组首镜或含走位，缺少单镜空间方位锚定（请填写 shot.staging，或在组首 present 补齐 pos/screen_side 与 facing）",
                         rule["id"], where,
                     )
                 is_ots = any("过肩" in str(shot.get(k) or "") for k in ("scale", "angle", "composition"))
@@ -1186,7 +1261,7 @@ def check_positive_visual_discipline_guard(rule, params, doc, unit, find: Findin
     where = unit_label(unit)
     prose = " ".join(
         str(shot.get(k) or "").strip()
-        for k in ("pre_beat", "action", "residue")
+        for k in ("pre_beat", "perceive", "action", "residue")
         if shot.get(k)
     )
     if not prose:
@@ -1273,7 +1348,7 @@ def check_abstract_emotion_and_overload_guard(rule, params, doc, unit, find: Fin
     where = unit_label(unit)
     prose = " ".join(
         str(shot.get(k) or "").strip()
-        for k in ("pre_beat", "action", "residue")
+        for k in ("pre_beat", "perceive", "action", "residue")
         if shot.get(k)
     )
     if not prose:
@@ -1345,6 +1420,110 @@ def check_static_camera_and_rhythm_guard(rule, params, doc, unit, find: Findings
         )
 
 
+SOFTEN_WORDS = ("grain", "颗粒", "halation", "光晕", "雾", "haze", "fog", "diffusion", "柔焦", "black mist", "pro-mist", "bloom", "柔光")
+VOLUMETRIC_RE = re.compile(r"体积光|丁达尔|光束|god ray|volumetric|光柱")
+MEDIUM_RE = re.compile(r"雾|烟|尘|蒸汽|雨雾|雪|雾化|水汽|悬浮微粒|dust|smoke|mist")
+NAMED_LIGHT_RE = re.compile(r"窗光|夕阳|晨光|台灯|壁灯|吊灯|烛光|火盆|壁炉|月光|街灯|钠灯|霓虹|车灯|顶灯|天光|手电|屏幕光|闪电|炉火")
+
+
+def check_depth_occlusion_guard(rule, params, doc, unit, find: Findings):
+    """N-24：纵深三机制（光/曝光分离、大气透视、遮挡尺度递退）不得堆叠，防用雾/虚化当万能纵深捷径。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    blob = " ".join(str(shot.get(k) or "") for k in ("composition", "action", "lighting"))
+    hits = []
+    if re.search(r"轮廓光|明暗交界|曝光分离|逆光镶边|受光分离", blob):
+        hits.append("光曝光分离")
+    if re.search(r"大气透视|随距离|远去淡化|远景去饱和|空气透视", blob):
+        hits.append("大气透视")
+    if re.search(r"遮挡|前景虚焦层|尺度递退|层层叠压|重叠建筑|人群纵深", blob):
+        hits.append("遮挡递退")
+    if len(hits) >= 3:
+        find.add_soft(
+            "depth_stack_overload",
+            f"{where} 同时堆叠 {len(hits)} 种纵深机制（{'/'.join(hits)}），纵深三机制只选一种，堆叠会互相抵消",
+            rule["id"], where,
+        )
+
+
+def check_volumetric_medium_guard(rule, params, doc, unit, find: Findings):
+    """N-25：物理雾双检——写体积光/光束必须同时有合理介质与具名光源，任缺其一即删。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    blob = " ".join(str(shot.get(k) or "") for k in ("composition", "action", "lighting"))
+    if not VOLUMETRIC_RE.search(blob):
+        return
+    has_medium = bool(MEDIUM_RE.search(blob))
+    has_light = bool(NAMED_LIGHT_RE.search(blob + " " + str((unit["group"] or {}).get("lighting_base") or "")))
+    if not (has_medium and has_light):
+        missing = []
+        if not has_medium:
+            missing.append("合理介质（雾/烟/尘/蒸汽/雨雪）")
+        if not has_light:
+            missing.append("具名光源（窗光/夕阳/台灯/火光等带方向与衰减）")
+        find.add_hard(
+            "volumetric_without_medium",
+            f"{where} 写了体积光但缺少「{'、'.join(missing)}」，属于无源雾作弊；请补齐物理条件或删去光束描写",
+            rule["id"], where,
+        )
+
+
+def check_soften_budget_guard(rule, params, doc, unit, find: Findings):
+    """N-26：软化预算——grain/halation/雾/diffusion/bloom 等软化效果同一镜最多同时开两种。"""
+    shot = unit["shot"]
+    where = unit_label(unit)
+    blob = " ".join(str(shot.get(k) or "") for k in ("composition", "lighting", "action"))
+    hit = [w for w in SOFTEN_WORDS if w in blob]
+    if len(hit) > 2:
+        find.add_soft(
+            "soften_budget_exceeded",
+            f"{where} 同时开启 {len(hit)} 项软化效果（{'/'.join(hit)}），软化预算最多两种，否则背景会被抹糊失去通透感",
+            rule["id"], where,
+        )
+
+
+def check_onscreen_explicit_guard(rule, params, doc, unit, find: Findings):
+    """N-27（v3.3）：单镜 onscreen（画框内实际露脸人物）显式声明硬门，根治错人开口与自动塞入未出镜听者。"""
+    if not _is_v33_doc(doc):
+        return
+    shot = unit["shot"]
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    present = group.get("present") or []
+    if not present:
+        return
+    where = unit_label(unit)
+    if "onscreen" not in shot or not isinstance(shot.get("onscreen"), list):
+        find.add_hard(
+            "onscreen_missing",
+            f"{where} 缺少显式 onscreen 列表（v3.3 必填：单人镜填 [\"角色名\"]，多人镜列实际入画角色，纯道具/空镜填 []），以根治单人开口镜误塞听者人名与错人开口",
+            rule["id"], where,
+        )
+        return
+    present_names = {
+        str(e.get("name") or e.get("character") or "").strip()
+        for e in present if isinstance(e, dict) and (e.get("name") or e.get("character"))
+    }
+    onscreen_clean = [str(x).strip() for x in shot["onscreen"] if str(x).strip()]
+    for cname in onscreen_clean:
+        if cname not in present_names:
+            find.add_hard(
+                "onscreen_unknown_character",
+                f"{where} onscreen 中的角色「{cname}」未出现在本组 present 列表中，请核对人名或补入组首锚定",
+                rule["id"], where,
+            )
+    for q in (shot.get("quotes") or []):
+        if q.get("voice_type", "对白") == "对白":
+            spk = str(q.get("speaker") or "").strip()
+            if spk and spk not in onscreen_clean:
+                find.add_hard(
+                    "speaker_not_in_onscreen",
+                    f"{where} 对白说话人「{spk}」不在 onscreen 列表 {onscreen_clean} 中；若为画外说话请标 voice_type=VO/OS，否则请将其加入 onscreen",
+                    rule["id"], where,
+                )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1392,6 +1571,10 @@ CHECKS = {
     "age_filter_safety_guard": check_age_filter_safety_guard,
     "abstract_emotion_and_overload_guard": check_abstract_emotion_and_overload_guard,
     "static_camera_and_rhythm_guard": check_static_camera_and_rhythm_guard,
+    "depth_occlusion_guard": check_depth_occlusion_guard,
+    "volumetric_medium_guard": check_volumetric_medium_guard,
+    "soften_budget_guard": check_soften_budget_guard,
+    "onscreen_explicit_guard": check_onscreen_explicit_guard,
 }
 
 

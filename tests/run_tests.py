@@ -578,9 +578,9 @@ def main() -> int:
         })
         results.append({
             "case": "prepare_emits_schema_v3",
-            "expected": "schema_version=3.0",
+            "expected": "schema_version>=3.0",
             "exit": p_prep.returncode,
-            "ok": p_prep.returncode == 0 and (prep_doc.get("meta") or {}).get("schema_version") == "3.0",
+            "ok": p_prep.returncode == 0 and str((prep_doc.get("meta") or {}).get("schema_version") or "").startswith("3."),
         })
 
         # 6) AES-04（抿嘴与正文括号）与 AES-05（JOB 并发密度过载）软告警验证（不阻断 exit 0）
@@ -870,6 +870,210 @@ def main() -> int:
                 and "女宾客" in (prep31_doc.get("character_acting") or {})
                 and "夏洛特" in (prep31_doc.get("character_acting") or {})
             ),
+        })
+
+        # 8.10 v3.2 单镜站位减噪：组头锚定全组，静止人物不再逐镜重述
+        v32_dedup_dir = tmp_root / "v32_dedup"
+        v32_dedup_dir.mkdir(parents=True, exist_ok=True)
+        d_dd = copy.deepcopy(d_v3)
+        d_dd["meta"]["schema_version"] = "3.2"
+        d_dd["character_acting"] = {
+            "拉斐尔": {"intent": "拿回控制权", "rhythm": "先低后重", "avoid": "不站桩",
+                       "listen": "下颌微绷、指节轻叩扶手一下即停"},
+            "瑟琳娜": {"intent": "守住秘密", "rhythm": "快而飘", "avoid": "不哭",
+                       "listen": "眼神先闪开再慢慢抬回、喉头轻吞"},
+        }
+        for s in d_dd["groups"][0]["shots"]:
+            s["pre_beat"] = "视线先落向茶几腕表再抬起"
+            s["perceive"] = "听到对方话锋一顿，眼睫轻颤确认后压下呼吸"
+            s["residue"] = "视线停在对方眼睛上没收走"
+        (v32_dedup_dir / "分镜.sb.json").write_text(json.dumps(d_dd, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_dd = run_sb(["build", "--dir", str(v32_dedup_dir)])
+        dd_md = (v32_dedup_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_dd.returncode == 0 else ""
+        sh2 = dd_md[dd_md.find("4-8秒"):dd_md.find("8-12秒")] if p_dd.returncode == 0 and "4-8秒" in dd_md else ""
+        results.append({
+            "case": "v32_staging_dedupe_and_perceive",
+            "expected": "EXIT_0_DEDUPE",
+            "exit": p_dd.returncode,
+            "ok": (
+                p_dd.returncode == 0
+                and "画面右侧拉斐尔" in dd_md
+                and "画面左侧瑟琳娜" in dd_md
+                and "画面右侧拉斐尔" not in sh2
+                and "画面左侧瑟琳娜" not in sh2
+                and "听到对方话锋一顿" in sh2
+            ),
+        })
+
+        # 8.11 v3.2 听者差异化：未开口听者按 character_acting.listen 渲染，不再共用模板
+        v32_listen_dir = tmp_root / "v32_listen"
+        v32_listen_dir.mkdir(parents=True, exist_ok=True)
+        d_ls = copy.deepcopy(d_dd)
+        d_ls["character_acting"]["瑟琳娜"]["listen"] = ""
+        (v32_listen_dir / "分镜.sb.json").write_text(json.dumps(d_ls, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_ls = run_sb(["build", "--dir", str(v32_listen_dir)])
+        ls_err = extract_hard_codes(p_ls)
+        results.append({
+            "case": "v32_listener_reaction_required",
+            "expected": "listener_reaction_missing",
+            "exit": p_ls.returncode,
+            "ok": p_ls.returncode == 1 and "listener_reaction_missing" in ls_err,
+        })
+
+        # 8.12 v3.2 感知段必填：缺 perceive 时判 hard
+        v32_per_dir = tmp_root / "v32_perceive"
+        v32_per_dir.mkdir(parents=True, exist_ok=True)
+        d_pe = copy.deepcopy(d_dd)
+        for s in d_pe["groups"][0]["shots"]:
+            s.pop("perceive", None)
+        (v32_per_dir / "分镜.sb.json").write_text(json.dumps(d_pe, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_pe = run_sb(["build", "--dir", str(v32_per_dir)])
+        pe_err = extract_hard_codes(p_pe)
+        results.append({
+            "case": "v32_perceive_beat_required",
+            "expected": "perceive_beat_missing",
+            "exit": p_pe.returncode,
+            "ok": p_pe.returncode == 1 and "perceive_beat_missing" in pe_err,
+        })
+
+        # 8.13 v3.2 机位侧自动推导：换侧后画面左右随之翻转，且 camera_lock 不得手写画面左右
+        v32_side_dir = tmp_root / "v32_side"
+        v32_side_dir.mkdir(parents=True, exist_ok=True)
+        d_sd = copy.deepcopy(d_dd)
+        d_sd["groups"][0]["camera_side"] = "B"
+        d_sd["groups"][0]["camera_lock"] = "机位固定在客厅入口内侧齐胸高度，全组取 B 侧不越轴"
+        (v32_side_dir / "分镜.sb.json").write_text(json.dumps(d_sd, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_sd = run_sb(["build", "--dir", str(v32_side_dir)])
+        sd_md = (v32_side_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_sd.returncode == 0 else ""
+        results.append({
+            "case": "v32_camera_side_derives_screen_side",
+            "expected": "EXIT_0_SIDE_FLIP",
+            "exit": p_sd.returncode,
+            "ok": p_sd.returncode == 0 and "画面左侧拉斐尔" in sd_md and "画面右侧瑟琳娜" in sd_md,
+        })
+
+        # 8.14 v3.2 camera_side 与 camera_lock 手写方位冲突时判 hard
+        v32_conf_dir = tmp_root / "v32_conflict"
+        v32_conf_dir.mkdir(parents=True, exist_ok=True)
+        d_cf = copy.deepcopy(d_dd)
+        d_cf["groups"][0]["camera_side"] = "B"
+        (v32_conf_dir / "分镜.sb.json").write_text(json.dumps(d_cf, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_cf = run_sb(["build", "--dir", str(v32_conf_dir)])
+        cf_err = extract_hard_codes(p_cf)
+        results.append({
+            "case": "v32_axis_prose_conflict_blocked",
+            "expected": "axis_lock_prose_conflicts",
+            "exit": p_cf.returncode,
+            "ok": p_cf.returncode == 1 and "axis_lock_prose_conflicts" in cf_err,
+        })
+
+        # 8.15 v3.2 物理雾双检 / 软化预算 / 纵深堆叠
+        v32_fog_dir = tmp_root / "v32_fog"
+        v32_fog_dir.mkdir(parents=True, exist_ok=True)
+        d_fg = copy.deepcopy(d_dd)
+        d_fg["groups"][0]["shots"][0]["lighting"] = "无介质环境中一道斜射体积光束横切画面，同时明显胶片颗粒与暖调光晕与柔焦扩散"
+        (v32_fog_dir / "分镜.sb.json").write_text(json.dumps(d_fg, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_fg = run_sb(["build", "--dir", str(v32_fog_dir)])
+        fg_err = extract_hard_codes(p_fg)
+        results.append({
+            "case": "v32_volumetric_medium_guard",
+            "expected": "volumetric_without_medium",
+            "exit": p_fg.returncode,
+            "ok": p_fg.returncode == 1 and "volumetric_without_medium" in fg_err,
+        })
+
+        # 8.16 v3.3 onscreen 显式硬门：3.3 文档缺 onscreen 判 onscreen_missing
+        v33_miss_dir = tmp_root / "v33_onscreen_miss"
+        v33_miss_dir.mkdir(parents=True, exist_ok=True)
+        d_33m = copy.deepcopy(d_dd)
+        d_33m["meta"]["schema_version"] = "3.3"
+        for s in d_33m["groups"][0]["shots"]:
+            s.pop("onscreen", None)
+        (v33_miss_dir / "分镜.sb.json").write_text(json.dumps(d_33m, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33m = run_sb(["build", "--dir", str(v33_miss_dir)])
+        err_33m = extract_hard_codes(p_33m)
+        results.append({
+            "case": "v33_onscreen_required_hard",
+            "expected": "onscreen_missing",
+            "exit": p_33m.returncode,
+            "ok": p_33m.returncode == 1 and "onscreen_missing" in err_33m,
+        })
+
+        # 8.17 v3.3 单人开口镜 onscreen=["拉斐尔"] 绝不泄露未出镜听者瑟琳娜
+        v33_solo_dir = tmp_root / "v33_solo_onscreen"
+        v33_solo_dir.mkdir(parents=True, exist_ok=True)
+        d_33s = copy.deepcopy(d_dd)
+        d_33s["meta"]["schema_version"] = "3.3"
+        for g_idx, g in enumerate(d_33s["groups"]):
+            for idx, s in enumerate(g.get("shots") or []):
+                if g_idx == 0 and idx == 0:
+                    s["onscreen"] = ["拉斐尔"]
+                elif s.get("quotes"):
+                    spks = list(dict.fromkeys(q.get("speaker") for q in s["quotes"] if q.get("speaker") and q.get("voice_type", "对白") == "对白"))
+                    s["onscreen"] = spks or [str(e.get("name")) for e in (g.get("present") or []) if e.get("name")]
+                else:
+                    s["onscreen"] = [str(e.get("name")) for e in (g.get("present") or []) if e.get("name")]
+        (v33_solo_dir / "分镜.sb.json").write_text(json.dumps(d_33s, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33s = run_sb(["build", "--dir", str(v33_solo_dir)])
+        md_33s = (v33_solo_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_33s.returncode == 0 else ""
+        sh1_33s = md_33s[md_33s.find("0-4秒"):md_33s.find("4-8秒")] if p_33s.returncode == 0 and "0-4秒" in md_33s else ""
+        results.append({
+            "case": "v33_single_onscreen_no_listener_leak",
+            "expected": "EXIT_0_NO_LEAK",
+            "exit": p_33s.returncode,
+            "ok": p_33s.returncode == 0 and "未开口人物" not in sh1_33s and "瑟琳娜听人说话时" not in sh1_33s,
+        })
+
+        # 8.18 v3.3 Bug1 回归：OS 内心独白绝不误触发未开口听者反应
+        v33_os_dir = tmp_root / "v33_os_no_listener"
+        v33_os_dir.mkdir(parents=True, exist_ok=True)
+        d_33o = copy.deepcopy(d_33s)
+        d_33o["groups"][0]["shots"][0]["onscreen"] = ["拉斐尔", "瑟琳娜"]
+        d_33o["groups"][0]["shots"][0]["quotes"][0]["voice_type"] = "OS"
+        d_33o["groups"][0]["shots"][0]["action"] = "拉斐尔双唇闭合，指尖轻压桌面腕表，视线缓慢移向画左"
+        (v33_os_dir / "分镜.sb.json").write_text(json.dumps(d_33o, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33o = run_sb(["build", "--dir", str(v33_os_dir)])
+        md_33o = (v33_os_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_33o.returncode == 0 else ""
+        sh1_33o = md_33o[md_33o.find("0-4秒"):md_33o.find("4-8秒")] if p_33o.returncode == 0 and "0-4秒" in md_33o else ""
+        results.append({
+            "case": "v33_voiceover_no_listener_reaction",
+            "expected": "EXIT_0_NO_OS_LISTENER",
+            "exit": p_33o.returncode,
+            "ok": p_33o.returncode == 0 and "未开口人物" not in sh1_33o,
+        })
+
+        # 8.19 v3.3 Bug2 回归：camera_side=B 时，组头锚定与组首镜单镜锚方位完全一致（自动翻转）
+        v33_cb_dir = tmp_root / "v33_cam_b_sync"
+        v33_cb_dir.mkdir(parents=True, exist_ok=True)
+        d_33b = copy.deepcopy(d_33s)
+        d_33b["groups"][0]["camera_side"] = "B"
+        d_33b["groups"][0]["camera_lock"] = "机位固定在客厅入口内侧齐胸高度，全组取 B 侧不越轴"
+        d_33b["groups"][0]["shots"][0]["onscreen"] = ["拉斐尔", "瑟琳娜"]
+        for e in d_33b["groups"][0]["present"]:
+            e["screen_side"] = ""
+        (v33_cb_dir / "分镜.sb.json").write_text(json.dumps(d_33b, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33b = run_sb(["build", "--dir", str(v33_cb_dir)])
+        md_33b = (v33_cb_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_33b.returncode == 0 else ""
+        sh1_33b = md_33b[md_33b.find("0-4秒"):md_33b.find("4-8秒")] if p_33b.returncode == 0 and "0-4秒" in md_33b else ""
+        results.append({
+            "case": "v33_camera_side_b_consistent_first_shot",
+            "expected": "EXIT_0_CAM_B_SYNC",
+            "exit": p_33b.returncode,
+            "ok": p_33b.returncode == 0 and "画面左侧拉斐尔" in sh1_33b and "画面右侧瑟琳娜" in sh1_33b,
+        })
+
+        # 8.20 v3.3 纯道具/空镜 onscreen=[] 允许通过且不误塞人物方位
+        v33_prop_dir = tmp_root / "v33_empty_onscreen"
+        v33_prop_dir.mkdir(parents=True, exist_ok=True)
+        d_33p = copy.deepcopy(d_33s)
+        d_33p["groups"][0]["shots"][-1]["onscreen"] = []
+        (v33_prop_dir / "分镜.sb.json").write_text(json.dumps(d_33p, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33p = run_sb(["build", "--dir", str(v33_prop_dir)])
+        results.append({
+            "case": "v33_empty_onscreen_prop_shot_allowed",
+            "expected": "EXIT_0_EMPTY_ONSCREEN",
+            "exit": p_33p.returncode,
+            "ok": p_33p.returncode == 0,
         })
 
         failed = [r for r in results if not r["ok"]]

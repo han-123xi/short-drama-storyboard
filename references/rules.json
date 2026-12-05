@@ -1,8 +1,8 @@
 {
-  "version": "3.1.0",
-  "ruleset_id": "short-drama-sb-v3.1",
+  "version": "3.3.0",
+  "ruleset_id": "short-drama-sb-v3.3",
   "project": "短剧分镜编译 · Seedance 2.5 一次成片引擎",
-  "updated_at": "2026-12-04",
+  "updated_at": "2026-12-05",
   "params": {
     "默认风格": "short-drama-real",
     "目标模型": "Seedance 2.5",
@@ -780,6 +780,38 @@
         }
       },
       "desc": "短剧视感与动感节奏：禁连续超过上限的完全固定镜头，提示微运镜与侧45度机位多样性"
+    },
+    {
+      "id": "N-24",
+      "layer": "M",
+      "scope": "shot",
+      "check": "depth_occlusion_guard",
+      "params": {},
+      "desc": "纵深三机制不堆叠：光/曝光分离、随距离衰减的大气透视、遮挡与尺度递退三者只选其一，禁止用雾/虚化当万能纵深捷径"
+    },
+    {
+      "id": "N-25",
+      "layer": "M",
+      "scope": "shot",
+      "check": "volumetric_medium_guard",
+      "params": {},
+      "desc": "物理雾双检：凡写体积光/光束，必须同时具备合理介质（雾烟尘蒸汽雨雪）与具名光源（带方向与衰减），缺一即删，禁无源体积光作弊"
+    },
+    {
+      "id": "N-26",
+      "layer": "M",
+      "scope": "shot",
+      "check": "soften_budget_guard",
+      "params": {},
+      "desc": "软化预算：grain/halation/物理雾/diffusion/bloom 等软化效果同一镜最多同时开两种，超过会把背景抹糊失去通透感"
+    },
+    {
+      "id": "N-27",
+      "layer": "M",
+      "scope": "shot",
+      "check": "onscreen_explicit_guard",
+      "params": {},
+      "desc": "单镜画框人物显式硬门（v3.3）：v3.3+ 每镜必填 onscreen 列表（单人镜填[\"角色名\"]、空镜填[]），听者差异化仅对 onscreen 内未开口角色触发，彻底根治单人开口镜误塞听者人名与错人开口"
     },
     {
       "id": "J-001",

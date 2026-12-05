@@ -267,8 +267,8 @@ def cmd_prepare(args) -> int:
             "source_sha256": sha256_file(source),
             "acting_manual_path": acting_manual_path,
             "created_at": now_iso(),
-            "schema_version": "3.0",
-            "compiler_version": "3.1.0",
+            "schema_version": "3.3",
+            "compiler_version": "3.3.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
         "params": {
@@ -303,7 +303,7 @@ def cmd_prepare(args) -> int:
         },
         "vo_characters": vo_speakers,
         "character_acting": {
-            spk: {"intent": "", "rhythm": "", "avoid": ""}
+            spk: {"intent": "", "rhythm": "", "avoid": "", "listen": ""}
             for spk in parsed["speakers"]
         },
         "source_items": parsed["source_items"],

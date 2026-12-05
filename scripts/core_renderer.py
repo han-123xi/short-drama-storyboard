@@ -281,7 +281,47 @@ def _clean_for_direct(text: str, positions: dict) -> str:
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
+def _camera_side(group: dict) -> str:
+    """本组机位落在轴线的哪一侧（A/B）。同场景换组可自由换侧，画面左右由该侧自动推导。"""
+    raw = str(group.get("camera_side") or "").strip().upper()
+    return raw if raw in ("A", "B") else "A"
+
+
+def _flip_side(side: str) -> str:
+    """把画面左右翻转（换机位侧时使用）。"""
+    s = str(side or "")
+    if "左" in s:
+        return s.replace("左", "右")
+    if "右" in s:
+        return s.replace("右", "左")
+    return s
+
+
+def _derive_screen_side(entry: dict, positions: dict, camera_side: str) -> str:
+    """由站位坐标 x 与机位侧确定性推导画面左右，避免人工手写自相矛盾的方位。"""
+    pos_code = str(entry.get("pos") or "").strip()
+    pos_info = positions.get(pos_code) or {}
+    try:
+        x = float((pos_info or {}).get("x"))
+    except (TypeError, ValueError):
+        return ""
+    others = []
+    for code, info in (positions or {}).items():
+        if not isinstance(info, dict) or str(code).strip() == pos_code:
+            continue
+        try:
+            others.append(float(info.get("x")))
+        except (TypeError, ValueError):
+            continue
+    mid = (sum(others) / len(others)) if others else 0.5
+    on_right = x >= mid
+    if camera_side == "B":
+        on_right = not on_right
+    return "画面右侧" if on_right else "画面左侧"
+
+
 def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
+    """单镜方位锚（v3.3 减噪+机位侧同步）：全组站位已在组头一次性锚定，镜内只补「组首镜 / 入离场镜 / 发生位移镜」的人物；纯空镜/道具镜(onscreen=[])不塞人物。"""
     explicit = _clean_for_direct(shot.get("staging") or "", positions).rstrip("。；， ")
     if explicit:
         return explicit
@@ -293,23 +333,31 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
     shots_by_n = {int(s.get("n", i + 1)): s for i, s in enumerate(group.get("shots") or [])}
     s_start = float(shot.get("start", 0) or 0)
     s_end = float(shot.get("end", 0) or 0)
+    shot_n = int(shot.get("n") or 1)
+    group_first_n = min(shots_by_n) if shots_by_n else 1
+    has_explicit_onscreen = "onscreen" in shot and isinstance(shot.get("onscreen"), list)
     onscreen_names = [str(x).strip() for x in (shot.get("onscreen") or []) if str(x).strip()]
+    move_to = shot.get("move_to") or {}
+    cam_side = _camera_side(group)
 
     entries_by_char = {
         str(e.get("name") or e.get("character") or "").strip(): e
         for e in present if isinstance(e, dict)
     }
-    target_names = onscreen_names if onscreen_names else [
-        str(e.get("name") or e.get("character") or "").strip()
-        for e in present if isinstance(e, dict)
-    ]
+    if has_explicit_onscreen:
+        target_names = onscreen_names
+    else:
+        target_names = [
+            str(e.get("name") or e.get("character") or "").strip()
+            for e in present if isinstance(e, dict)
+        ]
 
     parts = []
     for cname in target_names:
         e = entries_by_char.get(cname)
         if not e:
             continue
-        if not onscreen_names:
+        if not has_explicit_onscreen:
             if e.get("enter_shot"):
                 in_s = shots_by_n.get(int(e["enter_shot"]))
                 if in_s and s_end <= float(in_s.get("start", 0)):
@@ -318,7 +366,12 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
                 out_s = shots_by_n.get(int(e["exit_shot"]))
                 if out_s and s_start >= float(out_s.get("end", 0)):
                     continue
-        side = str(e.get("screen_side") or "").strip()
+        moving = bool(move_to.get(cname))
+        is_entry = bool(e.get("enter_shot")) and int(e["enter_shot"]) == shot_n
+        is_exit = bool(e.get("exit_shot")) and int(e["exit_shot"]) == shot_n
+        if shot_n != group_first_n and not moving and not is_entry and not is_exit:
+            continue
+        side = _derive_screen_side(e, positions, cam_side) or str(e.get("screen_side") or "").strip()
         facing = str(e.get("facing") or "").strip()
         if not (side or facing):
             continue
@@ -329,8 +382,9 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
 
 
 def _compose_shot_performance(shot: dict, positions: dict) -> str:
+    """v3.3 四段表演链：pre_beat 开口前触发 → perceive 接收到对方信息 → action 动作与开口中段 → residue 收尾余韵。"""
     segs = []
-    for key in ("pre_beat", "action", "residue"):
+    for key in ("pre_beat", "perceive", "action", "residue"):
         val = _clean_for_direct(shot.get(key) or "", positions).rstrip("。；， ")
         if val:
             segs.append(val)
@@ -410,7 +464,9 @@ def render_direct_group(
         vo_clause = f"（{'、'.join(vo_in_group)}仅为电话/画外声音，人物全程绝不入画）" if vo_in_group else ""
         axis = _clean_for_direct(group.get("camera_lock") or "", positions)
 
+        cam_side = _camera_side(group)
         person_clauses = []
+        listen_clauses = []
         for e in present_entries:
             cname = str(e.get("name") or "")
             itag = img_ByName.get(cname, "")
@@ -439,12 +495,18 @@ def render_direct_group(
 
             pos_info = positions.get(str(e.get("pos") or "")) or {}
             anchor = e.get("anchor") or pos_info.get("anchor") or ""
-            side = e.get("screen_side") or ""
+            side = _derive_screen_side(e, positions, cam_side) or str(e.get("screen_side") or "").strip()
             posture = e.get("posture") or ""
             facing = e.get("facing") or ""
             holding = e.get("holding") or ""
             detail = "，".join(x for x in [side, anchor, posture, facing, holding] if x)
             person_clauses.append(f"{tag_prefix}{entry_note}{exit_note}：{detail}")
+
+            listen = _clean_for_direct(
+                str((doc.get("character_acting") or {}).get(cname, {}).get("listen") or ""), positions
+            ).rstrip("。；， ")
+            if listen:
+                listen_clauses.append(f"{cname}听人说话时{listen}")
 
         prev_link = f"承接上组末态：{_clean_for_direct(group['transition_note'], positions).rstrip('。')}。" if group.get("transition_note") else ""
         scene_lock_clause = (
@@ -458,9 +520,10 @@ def render_direct_group(
         props_ledger = str(group.get("props_state") or "").strip()
         props_ledger_clause = f"物品数量与固定摆放：{_clean_for_direct(props_ledger, positions).rstrip('。')}。" if props_ledger else ""
         height_clause = f" {heights.rstrip('。')}。" if heights else ""
+        listen_clause = f"{'；'.join(listen_clauses)}。" if listen_clauses else ""
         spatial_text = (
             f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
-            f"{'；'.join(person_clauses)}。{props_ledger_clause}{height_clause}"
+            f"{'；'.join(person_clauses)}。{listen_clause}{props_ledger_clause}{height_clause}"
         ).strip()
 
     shot_lines = []
@@ -507,14 +570,24 @@ def render_direct_group(
 
         silent_clause = ""
         if q_parts and any(q.get("voice_type", "对白") == "对白" for q in (shot.get("quotes") or [])):
-            explicit_onscreen = shot.get("onscreen")
-            if explicit_onscreen:
-                others = [c for c in explicit_onscreen if c and c not in speaking_in_shot]
-                need_silent = bool(others)
+            has_explicit_onscreen = "onscreen" in shot and isinstance(shot.get("onscreen"), list)
+            if has_explicit_onscreen:
+                others = [str(c).strip() for c in shot["onscreen"] if str(c).strip() and str(c).strip() not in speaking_in_shot]
             else:
-                need_silent = onscreen_total > 1
-            if need_silent:
-                silent_clause = " 同画面未开口人物双唇自然轻合，视线锁住对方并在台词中段错峰流露眼神、眉峰与身体微动反应。"
+                others = [
+                    str(e.get("name") or "").strip()
+                    for e in (group.get("present") or [])
+                    if isinstance(e, dict) and e.get("name") and str(e.get("name")).strip() not in speaking_in_shot
+                ]
+            if others:
+                acting_map = doc.get("character_acting") or {}
+                reacts = []
+                for cname in others:
+                    act_note = _clean_for_direct(
+                        str((acting_map.get(cname) or {}).get("listen") or ""), positions
+                    ).rstrip("。；， ")
+                    reacts.append(f"{cname}听人说话时{act_note}" if act_note else f"{cname}双唇自然轻合、视线锁住对方")
+                silent_clause = " 未开口人物" + "；".join(reacts) + "。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
         sfx_clause = f" 音效：<{sfx_raw}>。" if sfx_raw else ""
@@ -527,12 +600,15 @@ def render_direct_group(
             body += sfx_clause
         if state_chain_mode:
             pre_txt = _clean_for_direct(shot.get("pre_beat") or "", positions).rstrip("。；， ")
+            per_txt = _clean_for_direct(shot.get("perceive") or "", positions).rstrip("。；， ")
             act_only = _clean_for_direct(shot.get("action") or "", positions).rstrip("。；， ")
             res_txt = _clean_for_direct(shot.get("residue") or "", positions).rstrip("。；， ")
             chain_parts = []
             start_desc = "，".join(x for x in [staging_str, pre_txt] if x)
             if start_desc:
                 chain_parts.append(f"起始：{start_desc}。")
+            if per_txt:
+                chain_parts.append(f"接收：{per_txt}。")
             mid_desc = act_only or act_str
             if mid_desc:
                 chain_parts.append(f"演进：{mid_desc}。")
