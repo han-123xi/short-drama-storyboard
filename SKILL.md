@@ -53,7 +53,7 @@ python "{根目录}/scripts/sb.py" prepare \
   - 填齐 `visual_design`（`arc`、`motif_prop`、`scene_lights`、`scene_ambient`）、`assets.角色外观锚点`（无角色图时写全集基础装，局部穿脱写到对应组的 `appearance_overrides`）与各组 `recipe`、`props_state`、`lighting_base`、`ambient_sound`；
   - **v3.3 核心必填（站位减噪 + `onscreen` 硬门 + 四段表演链 + 听者差异化）**：
     - **每镜必填 `onscreen`（`N-27` 硬门）**：显式列出该镜画框内实际露脸人物（单人镜 `["夏洛特"]`、双人镜 `["夏洛特", "多米尼克"]`、纯道具/空镜 `[]`）。编译器严格只对 `onscreen` 内的未开口角色渲染听者反应，彻底根治单人开口镜误塞听者人名导致错人开口；
-    - **站位只在组头锚定一次**：`present[].pos/screen_side/facing/posture/holding` 在组头写清，单镜不再逐镜重述静止人物方位（仅组首镜、入离场镜、含 `move_to` 走位镜补锚），把 60%–70% 字数还给表演；
+    - **站位只在组头锚定一次 + 多人镜永不减噪（`N-28` 硬门）**：未声明 `camera_side` 时 100% 尊重手写 `screen_side`（绝不被坐标均值覆盖），且严禁同一角色 `screen_side` 与 `anchor` 左右自相矛盾；单人镜减噪省字数给表演，**但多人同框镜（`len(onscreen) >= 2`）必须显式写清画面绝对左右占位与正后方背景地标词**，彻底根治单场景图双人站位互换；
     - **机位侧 `camera_side`（"A"/"B"）**：声明后组头与首镜左右方位均由坐标自动推导，跨组可自由换机位侧且不误报越轴；此时 `camera_lock` 仅写机位位置与高度，不得再手写“画面左/画面右”（`axis_lock_prose_conflicts`）；
     - **四段表演链 + 双档松紧反差**：`pre_beat`（开口前 0.5s 触发）→ **`perceive`（接收到对方信息后的「注意到→确认→解读」，15 字内，对白镜必填硬门）** → `action`（物理动作+说话中段小动作，**动作句全用人物名、零“他/她/他们”**）→ `residue`（话尾态度收尾）。常态对话走克制档（单镜限 2–3 主导通道），打脸/揭底高潮镜允许切“高张力档”（肢体逼近、声调骤变、强动作反差）；
     - **听者差异化必填**：`character_acting` 中每个角色除 `intent/rhythm/avoid` 外须填 **`listen`**（听人说话时的个性化可观测反应），凡 `onscreen` 中存在未开口听者且其 `listen` 为空，判硬门 `listener_reaction_missing`；

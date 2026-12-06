@@ -268,7 +268,7 @@ def cmd_prepare(args) -> int:
             "acting_manual_path": acting_manual_path,
             "created_at": now_iso(),
             "schema_version": "3.3",
-            "compiler_version": "3.3.0",
+            "compiler_version": "3.3.1",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
         },
         "params": {

@@ -1549,6 +1549,74 @@ def check_onscreen_explicit_guard(rule, params, doc, unit, find: Findings):
                 )
 
 
+LEFT_ANCHOR_RE = re.compile(r"(大厅左侧|房间左侧|画面左侧|画左|最左侧|中左)")
+RIGHT_ANCHOR_RE = re.compile(r"(大厅右侧|房间右侧|画面右侧|画右|最右侧|中右)")
+BG_ANCHOR_RE = re.compile(r"(正后方|背景|后方|墙|窗|门|柱|梯|桌|椅|床|沙发|柜|前台|走廊|大厅|车道|庭院|栏杆|壁炉|玻璃)")
+
+
+def check_spatial_anchor_and_geometry_guard(rule, params, doc, unit, find: Findings):
+    """N-28（v3.3.1）：单场景图锁死人物站位硬门——
+    1) 拦截组头同一角色 screen_side 与 anchor 左右自相矛盾；
+    2) 多人同框镜（len(onscreen)>=2）必须有显式左右方位锚，绝不留白让模型互换站位；
+    3) 非特写镜缺失正后方背景地标词时给软提醒。"""
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    present = group.get("present") or []
+    if not present:
+        return
+    positions = doc.get("positions") or {}
+    g_where = f"组{group.get('id') or group.get('n')}"
+
+    # 1) 组头同一角色左右自相矛盾拦截（所有版本生效，根治“画面左侧，大厅中右”级精神分裂）
+    for e in present:
+        if not isinstance(e, dict):
+            continue
+        cname = str(e.get("name") or e.get("character") or "").strip()
+        side = core_renderer._resolve_screen_side(e, positions, group)
+        pos_info = positions.get(str(e.get("pos") or "")) or {}
+        anchor = str(e.get("anchor") or pos_info.get("anchor") or "").strip()
+        if "左" in side and RIGHT_ANCHOR_RE.search(anchor) and not LEFT_ANCHOR_RE.search(anchor):
+            find.add_hard(
+                "spatial_self_contradiction",
+                f"{g_where} 角色「{cname}」空间方位自相矛盾：画面方位为「{side}」，但位置锚点写着「{anchor}」；请统一为同一侧方位",
+                rule["id"], g_where,
+            )
+        elif "右" in side and LEFT_ANCHOR_RE.search(anchor) and not RIGHT_ANCHOR_RE.search(anchor):
+            find.add_hard(
+                "spatial_self_contradiction",
+                f"{g_where} 角色「{cname}」空间方位自相矛盾：画面方位为「{side}」，但位置锚点写着「{anchor}」；请统一为同一侧方位",
+                rule["id"], g_where,
+            )
+
+    if not _is_v33_doc(doc):
+        return
+
+    # 2) 多人同框镜必含左右方位锚 + 非特写镜背景地标提醒
+    for shot in (group.get("shots") or []):
+        where = f"{g_where}-镜{shot.get('n')}"
+        onscreen = [str(x).strip() for x in (shot.get("onscreen") or []) if str(x).strip()]
+        staging_txt = core_renderer._build_shot_staging_clause(group, shot, positions)
+        comp_txt = str(shot.get("composition") or "")
+        combined = f"{staging_txt} {comp_txt}"
+        if len(onscreen) >= 2:
+            if not ("左" in combined or "右" in combined):
+                find.add_hard(
+                    "multi_onscreen_staging_missing",
+                    f"{where} 为多人同框镜（{onscreen}），必须在 shot.staging 或 composition 中明确标出人物的画面左右占位（如「画左A、画右B」），防止模型随意互换站位",
+                    rule["id"], where,
+                )
+        scale_txt = str(shot.get("scale") or "")
+        if onscreen and "特写" not in scale_txt:
+            bg_blob = f"{comp_txt} {staging_txt} {shot.get('action') or ''}"
+            if not BG_ANCHOR_RE.search(bg_blob):
+                find.add_soft(
+                    "shot_bg_anchor_missing",
+                    f"{where} 未写明人物正后方固定背景地标词（如墙/窗/门/电梯柱/大厅），单场景图反打时容易漂移串背景",
+                    rule["id"], where,
+                )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1600,6 +1668,7 @@ CHECKS = {
     "volumetric_medium_guard": check_volumetric_medium_guard,
     "soften_budget_guard": check_soften_budget_guard,
     "onscreen_explicit_guard": check_onscreen_explicit_guard,
+    "spatial_anchor_and_geometry_guard": check_spatial_anchor_and_geometry_guard,
 }
 
 

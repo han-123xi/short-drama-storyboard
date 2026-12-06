@@ -872,11 +872,17 @@ def main() -> int:
             ),
         })
 
-        # 8.10 v3.2 单镜站位减噪：组头锚定全组，静止人物不再逐镜重述
+        # 8.10 v3.2 单镜站位减噪：组头锚定全组，静止人物不再逐镜重述（单人镜减噪）
         v32_dedup_dir = tmp_root / "v32_dedup"
         v32_dedup_dir.mkdir(parents=True, exist_ok=True)
         d_dd = copy.deepcopy(d_v3)
         d_dd["meta"]["schema_version"] = "3.2"
+        d_dd["groups"][0]["present"][0]["screen_side"] = "画面右侧"
+        d_dd["groups"][0]["present"][1]["screen_side"] = "画面左侧"
+        if d_dd["groups"][0].get("end_present"):
+            d_dd["groups"][0]["end_present"][0]["screen_side"] = "画面右侧"
+            d_dd["groups"][0]["end_present"][1]["screen_side"] = "画面左侧"
+        d_dd["groups"][0]["camera_lock"] = "机位固定在客厅入口内侧齐胸高度，不越轴"
         d_dd["character_acting"] = {
             "拉斐尔": {"intent": "拿回控制权", "rhythm": "先低后重", "avoid": "不站桩",
                        "listen": "下颌微绷、指节轻叩扶手一下即停"},
@@ -887,6 +893,9 @@ def main() -> int:
             s["pre_beat"] = "视线先落向茶几腕表再抬起"
             s["perceive"] = "听到对方话锋一顿，眼睫轻颤确认后压下呼吸"
             s["residue"] = "视线停在对方眼睛上没收走"
+        d_dd["groups"][0]["shots"][1]["onscreen"] = [
+            (d_dd["groups"][0]["shots"][1].get("quotes") or [{}])[0].get("speaker") or "拉斐尔"
+        ]
         (v32_dedup_dir / "分镜.sb.json").write_text(json.dumps(d_dd, ensure_ascii=False, indent=2), encoding="utf-8")
         p_dd = run_sb(["build", "--dir", str(v32_dedup_dir)])
         dd_md = (v32_dedup_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_dd.returncode == 0 else ""
@@ -957,6 +966,7 @@ def main() -> int:
         v32_conf_dir.mkdir(parents=True, exist_ok=True)
         d_cf = copy.deepcopy(d_dd)
         d_cf["groups"][0]["camera_side"] = "B"
+        d_cf["groups"][0]["camera_lock"] = "机位固定在客厅入口内侧，画面左为瑟琳娜、画面右为拉斐尔"
         (v32_conf_dir / "分镜.sb.json").write_text(json.dumps(d_cf, ensure_ascii=False, indent=2), encoding="utf-8")
         p_cf = run_sb(["build", "--dir", str(v32_conf_dir)])
         cf_err = extract_hard_codes(p_cf)
@@ -1074,6 +1084,76 @@ def main() -> int:
             "expected": "EXIT_0_EMPTY_ONSCREEN",
             "exit": p_33p.returncode,
             "ok": p_33p.returncode == 0,
+        })
+
+        # 8.21 v3.3.1 未开 camera_side 时，手写 screen_side 绝对不被坐标均值覆盖（根治第6集夏洛特被篡改成画面左侧）
+        v331_noov_dir = tmp_root / "v331_no_override"
+        v331_noov_dir.mkdir(parents=True, exist_ok=True)
+        d_331n = copy.deepcopy(d_33s)
+        d_331n["groups"][0].pop("camera_side", None)
+        d_331n["groups"][0]["present"][0]["screen_side"] = "画面左侧"
+        d_331n["groups"][0]["present"][1]["screen_side"] = "画面右侧"
+        if d_331n["groups"][0].get("end_present"):
+            d_331n["groups"][0]["end_present"][0]["screen_side"] = "画面左侧"
+            d_331n["groups"][0]["end_present"][1]["screen_side"] = "画面右侧"
+        (v331_noov_dir / "分镜.sb.json").write_text(json.dumps(d_331n, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_331n = run_sb(["build", "--dir", str(v331_noov_dir)])
+        md_331n = (v331_noov_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_331n.returncode == 0 else ""
+        results.append({
+            "case": "v331_explicit_screen_side_not_overridden",
+            "expected": "EXIT_0_KEEP_EXPLICIT",
+            "exit": p_331n.returncode,
+            "ok": p_331n.returncode == 0 and "画面左侧拉斐尔" in md_331n and "拉斐尔（" in md_331n,
+        })
+
+        # 8.22 v3.3.1 组头同一角色左右自相矛盾拦截（如 screen_side=画面左侧 + anchor=大厅中右）
+        v331_contra_dir = tmp_root / "v331_contradiction"
+        v331_contra_dir.mkdir(parents=True, exist_ok=True)
+        d_331c = copy.deepcopy(d_33s)
+        d_331c["groups"][0]["present"][0]["screen_side"] = "画面左侧"
+        d_331c["groups"][0]["present"][0]["anchor"] = "大厅中右电梯口外"
+        (v331_contra_dir / "分镜.sb.json").write_text(json.dumps(d_331c, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_331c = run_sb(["build", "--dir", str(v331_contra_dir)])
+        err_331c = extract_hard_codes(p_331c)
+        results.append({
+            "case": "v331_spatial_self_contradiction_blocked",
+            "expected": "spatial_self_contradiction",
+            "exit": p_331c.returncode,
+            "ok": p_331c.returncode == 1 and "spatial_self_contradiction" in err_331c,
+        })
+
+        # 8.23 v3.3.1 多人同框镜（>=2人）即使非首镜也自动保留画面左右占位锚，绝不减噪删掉
+        v331_multi_dir = tmp_root / "v331_multi_keep"
+        v331_multi_dir.mkdir(parents=True, exist_ok=True)
+        d_331m = copy.deepcopy(d_33s)
+        d_331m["groups"][0]["shots"][1]["onscreen"] = ["拉斐尔", "瑟琳娜"]
+        d_331m["groups"][0]["shots"][1].pop("staging", None)
+        (v331_multi_dir / "分镜.sb.json").write_text(json.dumps(d_331m, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_331m = run_sb(["build", "--dir", str(v331_multi_dir)])
+        md_331m = (v331_multi_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_331m.returncode == 0 else ""
+        sh2_331m = md_331m[md_331m.find("4-8秒"):md_331m.find("8-12秒")] if p_331m.returncode == 0 and "4-8秒" in md_331m else ""
+        results.append({
+            "case": "v331_multi_onscreen_keeps_lr_anchor",
+            "expected": "EXIT_0_MULTI_ANCHOR",
+            "exit": p_331m.returncode,
+            "ok": p_331m.returncode == 0 and "画面右侧拉斐尔" in sh2_331m and "画面左侧瑟琳娜" in sh2_331m,
+        })
+
+        # 8.24 v3.3.1 多人同框镜手写 staging 漏掉左右方位词时判 multi_onscreen_staging_missing
+        v331_mlr_dir = tmp_root / "v331_multi_no_lr"
+        v331_mlr_dir.mkdir(parents=True, exist_ok=True)
+        d_331l = copy.deepcopy(d_33s)
+        d_331l["groups"][0]["shots"][1]["onscreen"] = ["拉斐尔", "瑟琳娜"]
+        d_331l["groups"][0]["shots"][1]["staging"] = "大厅中央两人对峙"
+        d_331l["groups"][0]["shots"][1]["composition"] = "大厅中央双人中近景"
+        (v331_mlr_dir / "分镜.sb.json").write_text(json.dumps(d_331l, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_331l = run_sb(["build", "--dir", str(v331_mlr_dir)])
+        err_331l = extract_hard_codes(p_331l)
+        results.append({
+            "case": "v331_multi_onscreen_missing_lr_blocked",
+            "expected": "multi_onscreen_staging_missing",
+            "exit": p_331l.returncode,
+            "ok": p_331l.returncode == 1 and "multi_onscreen_staging_missing" in err_331l,
         })
 
         # 8.21 v3.3.1 全局 listen 含未入画其他角色名触发跨人名污染硬门

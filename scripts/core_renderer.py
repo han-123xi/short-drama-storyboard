@@ -320,8 +320,24 @@ def _derive_screen_side(entry: dict, positions: dict, camera_side: str) -> str:
     return "画面右侧" if on_right else "画面左侧"
 
 
+def _resolve_screen_side(entry: dict, positions: dict, group: dict) -> str:
+    """画面左右解析（v3.3.1）：
+    - 仅当本组显式声明了 camera_side（A/B）开启自动推导模式时，按坐标 x 与机位侧自动推导；
+    - 未声明 camera_side 的普通手写模式，绝对优先保留手写 screen_side，绝不用均值算法篡改；
+    - 手写 screen_side 为空时才兜底推导。"""
+    has_explicit_cam_side = str(group.get("camera_side") or "").strip().upper() in ("A", "B")
+    explicit = str(entry.get("screen_side") or "").strip()
+    if has_explicit_cam_side:
+        return _derive_screen_side(entry, positions, _camera_side(group)) or explicit
+    if explicit:
+        return explicit
+    return _derive_screen_side(entry, positions, "A")
+
+
 def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
-    """单镜方位锚（v3.3 减噪+机位侧同步）：全组站位已在组头一次性锚定，镜内只补「组首镜 / 入离场镜 / 发生位移镜」的人物；纯空镜/道具镜(onscreen=[])不塞人物。"""
+    """单镜方位锚（v3.3.1 精准减噪）：
+    - 单人镜：全组站位已在组头锚定，仅组首镜/入离场镜/走位镜补锚，省字数给表演；
+    - 多人同框镜（>=2人）：绝不减噪，始终按画左→画右输出绝对占位，根治双人镜站位互换。"""
     explicit = _clean_for_direct(shot.get("staging") or "", positions).rstrip("。；， ")
     if explicit:
         return explicit
@@ -338,7 +354,6 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
     has_explicit_onscreen = "onscreen" in shot and isinstance(shot.get("onscreen"), list)
     onscreen_names = [str(x).strip() for x in (shot.get("onscreen") or []) if str(x).strip()]
     move_to = shot.get("move_to") or {}
-    cam_side = _camera_side(group)
 
     entries_by_char = {
         str(e.get("name") or e.get("character") or "").strip(): e
@@ -352,6 +367,7 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
             for e in present if isinstance(e, dict)
         ]
 
+    is_multi_onscreen = has_explicit_onscreen and len(onscreen_names) >= 2
     parts = []
     for cname in target_names:
         e = entries_by_char.get(cname)
@@ -369,9 +385,9 @@ def _build_shot_staging_clause(group: dict, shot: dict, positions: dict) -> str:
         moving = bool(move_to.get(cname))
         is_entry = bool(e.get("enter_shot")) and int(e["enter_shot"]) == shot_n
         is_exit = bool(e.get("exit_shot")) and int(e["exit_shot"]) == shot_n
-        if shot_n != group_first_n and not moving and not is_entry and not is_exit:
+        if shot_n != group_first_n and not is_multi_onscreen and not moving and not is_entry and not is_exit:
             continue
-        side = _derive_screen_side(e, positions, cam_side) or str(e.get("screen_side") or "").strip()
+        side = _resolve_screen_side(e, positions, group)
         facing = str(e.get("facing") or "").strip()
         if not (side or facing):
             continue
@@ -503,7 +519,7 @@ def render_direct_group(
 
             pos_info = positions.get(str(e.get("pos") or "")) or {}
             anchor = e.get("anchor") or pos_info.get("anchor") or ""
-            side = _derive_screen_side(e, positions, cam_side) or str(e.get("screen_side") or "").strip()
+            side = _resolve_screen_side(e, positions, group)
             posture = e.get("posture") or ""
             facing = e.get("facing") or ""
             holding = e.get("holding") or ""
