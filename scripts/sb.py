@@ -257,6 +257,19 @@ def cmd_prepare(args) -> int:
                 acting_manual_path = str(cand.resolve())
                 break
 
+    truth_path = ""
+    if getattr(args, "truth", None):
+        tp = Path(args.truth).resolve()
+        if tp.is_file():
+            truth_path = str(tp)
+    else:
+        for base_dir in (source.parent, source.parent.parent):
+            if base_dir.is_dir():
+                cand = base_dir / "project_truth.json"
+                if cand.is_file():
+                    truth_path = str(cand.resolve())
+                    break
+
     doc = {
         "meta": {
             "剧名": title,
@@ -266,9 +279,10 @@ def cmd_prepare(args) -> int:
             "source_path": str(source),
             "source_sha256": sha256_file(source),
             "acting_manual_path": acting_manual_path,
+            "truth_path": truth_path,
             "created_at": now_iso(),
             "schema_version": "3.3",
-            "compiler_version": "4.0.0",
+            "compiler_version": "5.0.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
             "hard_cut_explicit": True,
         },
@@ -626,6 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--props", default=None, help="道具图目录或单张/多张道具图路径（支持 道具名=路径）")
     p_prep.add_argument("--voices", default=None, help="角色参考音频目录或单条音频路径（支持 角色名=路径）")
     p_prep.add_argument("--acting-manual", default=None, help="可选：全剧《人物表演手册/全员性格演技档案》（.md/.docx，未传时自动探测剧本同目录）")
+    p_prep.add_argument("--truth", default=None, help="可选：全剧世界资产真值库 project_truth.json（未传时自动探测）")
     p_prep.add_argument("--prev-episode", default=None, help="可选：上一集工作目录或 分镜.sb.json（跨集连戏时自动提取上集末态站位与物品）")
     p_prep.add_argument("--out", required=True, help="工作目录，如 工作/剧名/第01集/v01 或用户指定的任意目录")
     p_prep.add_argument("--title", default=None, help="剧名")

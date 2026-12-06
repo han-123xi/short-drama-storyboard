@@ -9,6 +9,7 @@ import re
 from string import Template
 
 import core_diagram
+import core_truth
 import core_voice
 
 
@@ -71,6 +72,7 @@ def _build_state_summary(entries: list, positions: dict, props_note: str) -> str
 
 def normalize_doc(doc: dict, ruleset: dict) -> dict:
     """在校验前执行确定性自动计算（编号、时间轴、语音秒数、按首次出场排素材序、首尾状态推导）。"""
+    core_truth.hydrate_doc_from_truth(doc)
     params = effective_params(ruleset, doc)
     lang_default = params.get("台词语言", "en")
     std_rates = params.get("标准语速") or {"en": 2.2, "zh": 3.2}
@@ -450,13 +452,28 @@ def render_direct_group(
     shots_by_n = {int(s.get("n", i)): s for i, s in enumerate(group.get("shots") or [], 1)}
     group_end_sec = core_diagram.fmt_seconds(group.get("seconds", 0))
 
+    has_composite = any(r.get("kind") == "composite_scene" for r in scene_refs)
+    char_tags_for_iso = [r["tag"] for r in (group.get("image_refs") or []) if r.get("kind") == "character"]
+
     duty_lines = []
     for r in group.get("image_refs") or []:
         kind = r.get("kind")
         if kind == "character":
-            duty_lines.append(f"{r['tag']}用于{r['name']}的五官、发型与服装造型，不采用原图背景、棚拍灰底与均匀柔光、多视角排版边框与文字标注。")
+            if has_composite:
+                duty_lines.append(
+                    f"{r['tag']}用于{r['name']}的高清电影级面部五官、皮肤肌理、发丝与服装精细质感，不采用原图背景、棚拍灰底与均匀柔光、多视角排版边框与文字标注。"
+                )
+            else:
+                duty_lines.append(f"{r['tag']}用于{r['name']}的五官、发型与服装造型，不采用原图背景、棚拍灰底与均匀柔光、多视角排版边框与文字标注。")
         elif kind == "composite_scene":
-            duty_lines.append(f"{r['tag']}用于{r['name']}的多人实景定妆站位关系、空间结构、家具固定位置与光线方向，不采用图中无关文字标注。")
+            if char_tags_for_iso:
+                duty_lines.append(
+                    f"{r['tag']}仅用于{r['name']}的空间结构、家具固定位置、光线方向与人物相对站位距离关系；"
+                    f"所有人物面部五官、肤质细节、发型与服装精细纹理严格以{'、'.join(char_tags_for_iso)}单人高清图为准，"
+                    f"不采用{r['tag']}中的远景小脸五官与静态质感及无关文字标注。"
+                )
+            else:
+                duty_lines.append(f"{r['tag']}用于{r['name']}的多人实景定妆站位关系、空间结构、家具固定位置与光线方向，不采用图中无关文字标注。")
         elif kind == "scene":
             duty_lines.append(f"{r['tag']}用于{r['name']}的空间布局、家具陈设固定位置与环境光线方向，不采用图中无关人物。")
         elif kind == "prop":
@@ -497,9 +514,10 @@ def render_direct_group(
             cname = str(e.get("name") or "")
             itag = img_ByName.get(cname, "")
             override_note = str(group_overrides.get(cname) or "").strip()
-            look_note = override_note or str(appearance_anchors.get(cname) or "").strip()
-            if itag and override_note:
-                tag_prefix = f"{cname}（外貌与基础服装参考{itag}，{override_note}）"
+            truth_look = core_truth.resolve_look_card(doc, group, cname)
+            look_note = override_note or truth_look or str(appearance_anchors.get(cname) or "").strip()
+            if itag and (override_note or truth_look):
+                tag_prefix = f"{cname}（外貌与基础服装参考{itag}，{override_note or truth_look}）"
             elif itag:
                 tag_prefix = f"{cname}（外貌与服装参考{itag}）"
             elif look_note:
@@ -547,10 +565,30 @@ def render_direct_group(
         props_ledger_clause = f"物品数量与固定摆放：{_clean_for_direct(props_ledger, positions).rstrip('。')}。" if props_ledger else ""
         height_clause = f" {heights.rstrip('。')}。" if heights else ""
         listen_clause = f"{'；'.join(listen_clauses)}。" if listen_clauses else ""
-        spatial_text = (
-            f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
-            f"{'；'.join(person_clauses)}。{listen_clause}{props_ledger_clause}{height_clause}"
-        ).strip()
+        if has_composite and bool(group.get("compact_spatial_with_keyframe")):
+            entry_exit_brief = []
+            for e in present_entries:
+                cn = str(e.get("name") or "")
+                en_s = e.get("enter_shot")
+                ex_s = e.get("exit_shot")
+                if en_s and int(en_s) > 1:
+                    in_sh = shots_by_n.get(int(en_s))
+                    t_in = core_diagram.fmt_seconds(in_sh.get("start", 0)) if in_sh else "中途"
+                    entry_exit_brief.append(f"{cn}于{t_in}秒入场（0-{t_in}秒不入画）")
+                if ex_s:
+                    out_sh = shots_by_n.get(int(ex_s))
+                    t_out = core_diagram.fmt_seconds(out_sh.get("end", 0)) if out_sh else "中途"
+                    entry_exit_brief.append(f"{cn}于{t_out}秒离场（{t_out}-{group_end_sec}秒不入画）")
+            ee_clause = ("；".join(entry_exit_brief) + "。") if entry_exit_brief else ""
+            spatial_text = (
+                f"本组仅 {names_str} 入画{vo_clause}。空间格局、家具位置与人物相对站位距离严格对齐{scene_refs[0]['tag']}。"
+                f"{prop_lock_clause}{prev_link}{axis.rstrip('。')}。{ee_clause}{props_ledger_clause}"
+            ).strip()
+        else:
+            spatial_text = (
+                f"本组仅 {names_str} 入画{vo_clause}。{scene_lock_clause}{prop_lock_clause}{prev_link}{axis.rstrip('。')}。"
+                f"{'；'.join(person_clauses)}。{listen_clause}{props_ledger_clause}{height_clause}"
+            ).strip()
 
     shot_lines = []
     onscreen_total = len(group.get("present") or [])
@@ -569,6 +607,9 @@ def render_direct_group(
         ]
         cam_str = "，".join(p.rstrip("，。；") for p in cam_parts if p).strip()
         staging_str = _build_shot_staging_clause(group, shot, positions)
+        geo_str = core_truth.derive_shot_geometry_clause(doc, group, shot)
+        if geo_str and geo_str not in cam_str and geo_str not in staging_str:
+            staging_str = f"{geo_str}，{staging_str}" if staging_str else geo_str
         act_str = _compose_shot_performance(shot, positions)
 
         q_parts = []
@@ -796,6 +837,20 @@ def render_episode_markdown(
                 "</details>",
                 "",
             ])
+        if g.get("need_blocking_keyframe") or g.get("blocking_keyframe_prompt"):
+            bk_prompt = core_truth.build_blocking_keyframe_prompt(doc, g)
+            if bk_prompt:
+                gb.extend([
+                    "<details>",
+                    "<summary>展开查看：本组关键阵型图（16:9 实景定妆站位图）一键生图提示词（外部平台替换用）</summary>",
+                    "",
+                    "```text",
+                    bk_prompt,
+                    "```",
+                    "",
+                    "</details>",
+                    "",
+                ])
         group_direct_blocks.append("\n".join(gb))
 
         tb = [

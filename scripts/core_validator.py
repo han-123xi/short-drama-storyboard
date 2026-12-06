@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 import core_renderer
+import core_truth
 import core_voice
 
 
@@ -1874,6 +1875,133 @@ def check_performance_grounding_and_smile_guard(rule, params, doc, unit, find: F
         )
 
 
+SOLO_PULL_IN_RE = re.compile(r"(对方眼底|对方脸上|对方眼神|观察对方反应|看穿对方|见画左伸手|见画右伸手|见画左神色|见画右神色|察觉画右眼神|察觉画左眼神)")
+VAGUE_COSTUME_RE = re.compile(r"(浅色吊带睡裙|浅色睡裙|浅色连衣裙|浅色短裙|深色西装身影|浅色上衣)")
+HAT_ROLE_RE = re.compile(r"(搬运工|保安|门卫)")
+VERTICAL_DEPTH_RE = re.compile(r"(前景|后半步|右后|左后|纵深|虚焦|错落|三角)")
+COSTUME_SWAP_ACT_RE = re.compile(r"(脱下睡袍|褪下外层|脱掉外套|换上.{0,6}(裙|服|衣))")
+TURN_SYNC_RE = re.compile(r"(转身|侧身|转头|回身|面向画左|面向画右)")
+
+
+def check_solo_pull_in_and_vertical_framing_v5_guard(rule, params, doc, unit, find: Findings):
+    """N-33（v5-A，默认 soft 提醒）：
+    1) 单人镜防强双人拉人贴脸词；
+    2) 已绑人物图防泛指服装色词串色；
+    3) 搬运工/保安防鸭舌帽/制服帽强先验；
+    4) 9:16 竖屏 >=3 人中景提醒纵深三角构图（防贴墙排排站与随从挤中间）。"""
+    mode = params.get("mode", "soft")
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    gl = f"G{group.get('n')}"
+    is_vertical = str(core_renderer.effective_params(doc.get("_ruleset_cache") or {}, doc).get("画面比例") or "9:16") == "9:16"
+    has_char_refs = any(r.get("kind") == "character" for r in (group.get("image_refs") or []))
+    excl_blob = " ".join(str(x) for x in (group.get("extra_exclusions") or []))
+
+    group_blob = f"{group.get('props_state') or ''} {group.get('camera_lock') or ''}"
+    for s in (group.get("shots") or []):
+        where = f"{gl}S{s.get('n')}"
+        onscreen = [str(x).strip() for x in (s.get("onscreen") or []) if str(x).strip()]
+        comp = str(s.get("composition") or "")
+        stg = str(s.get("staging") or "")
+        body = " ".join(str(s.get(k) or "") for k in ("composition", "staging", "pre_beat", "perceive", "action", "residue"))
+        group_blob += " " + body
+
+        if len(onscreen) == 1:
+            m_pull = SOLO_PULL_IN_RE.search(body)
+            if m_pull:
+                _emit_by_mode(
+                    find, mode, "solo_shot_pull_in_risk",
+                    f"{where} 为单人镜（{onscreen[0]}）却含强双人视觉词「{m_pull.group(0)}」，易诱发模型把另一人侧脸拉进画框贴脸或抢词；"
+                    f"请改为单人独框 + 干净虚化负空间",
+                    rule["id"], where,
+                )
+
+        if has_char_refs:
+            m_vag = VAGUE_COSTUME_RE.search(body)
+            if m_vag:
+                _emit_by_mode(
+                    find, mode, "vague_costume_color_risk",
+                    f"{where} 含泛指服装词「{m_vag.group(0)}」，易被同场另一服装串色；请对照人物资产图或 project_truth.look_cards 写精确颜色与剪裁",
+                    rule["id"], where,
+                )
+
+        scale = str(s.get("scale") or "")
+        if is_vertical and len(onscreen) >= 3 and scale in ("中景", "中全景", "全景"):
+            if not VERTICAL_DEPTH_RE.search(f"{comp} {stg}"):
+                _emit_by_mode(
+                    find, mode, "vertical_crowd_flat_risk",
+                    f"{where} 在 9:16 竖屏「{scale}」同框 {len(onscreen)} 人却未写前后纵深/前景/错落关系，易排排站或把随从挤进主角中间；"
+                    f"请写明纵深三角站位（前主、中主、右后/左后半步副角）",
+                    rule["id"], where,
+                )
+
+    m_hat = HAT_ROLE_RE.search(group_blob)
+    if m_hat and "露出发际线" not in group_blob and ("帽" not in excl_blob):
+        _emit_by_mode(
+            find, mode, "hat_stereotype_risk",
+            f"{gl} 出现强职业先验角色「{m_hat.group(0)}」但未正向写明「露出发际线的短发…」且 extra_exclusions 未排除鸭舌帽/制服帽，极易被模型自动扣帽",
+            rule["id"], gl,
+        )
+
+
+def check_low_entropy_and_turn_v5_guard(rule, params, doc, unit, find: Findings):
+    """N-34（v5-A，默认 soft 提醒）：
+    1) 同组脱衣/换装提醒低熵拆组或挂载换装后关键阵型图；
+    2) 多角色同一 enter_shot 入场时，提醒首镜/入场镜写齐所有入场人物（防漏写随从）；
+    3) 数学检测 move_to 跨位走位后，提醒同场他人同步转身防背对说话人。"""
+    mode = params.get("mode", "soft")
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    gl = f"G{group.get('n')}"
+    shots = group.get("shots") or []
+    shots_by_n = {int(s.get("n") or i): s for i, s in enumerate(shots, 1)}
+    has_composite = any(r.get("kind") == "composite_scene" for r in (group.get("image_refs") or []))
+
+    all_act = " ".join(str(s.get("action") or "") for s in shots)
+    m_swap = COSTUME_SWAP_ACT_RE.search(all_act)
+    if m_swap and not has_composite and len(shots) >= 5:
+        _emit_by_mode(
+            find, mode, "mixed_costume_in_group_risk",
+            f"{gl} 在 {len(shots)} 镜长组内包含换装动作「{m_swap.group(0)}」且未挂载实景阵型图，前后两套衣服易互相串色；"
+            f"建议在换装点拆成短组或配对应关键阵型图",
+            rule["id"], gl,
+        )
+
+    by_enter: dict[int, list[str]] = {}
+    for e in (group.get("present") or []):
+        if isinstance(e, dict) and e.get("name") and e.get("enter_shot"):
+            en = int(e["enter_shot"])
+            if en > 1:
+                by_enter.setdefault(en, []).append(str(e["name"]))
+    for en, names in by_enter.items():
+        if len(names) >= 2 and en in shots_by_n:
+            s_in = shots_by_n[en]
+            blob_in = " ".join(str(s_in.get(k) or "") for k in ("composition", "staging", "pre_beat", "action"))
+            missing = [n for n in names if n not in blob_in]
+            if missing:
+                _emit_by_mode(
+                    find, mode, "co_entry_missing_in_shot",
+                    f"{gl}S{en} 为多人同步入场镜（{names}），但镜头文本遗漏了「{'、'.join(missing)}」，易导致随从凭空瞬移或走错门",
+                    rule["id"], f"{gl}S{en}",
+                )
+
+    for s in shots:
+        turns = core_truth.detect_cross_over_turns(doc, group, s)
+        if not turns:
+            continue
+        where = f"{gl}S{s.get('n')}"
+        cur_txt = " ".join(str(s.get(k) or "") for k in ("composition", "staging", "action"))
+        if not TURN_SYNC_RE.search(cur_txt):
+            who = "、".join(f"{c}转向{d}" for c, d in turns[:3])
+            _emit_by_mode(
+                find, mode, "move_turn_sync_risk",
+                f"{where} 存在跨位走位（move_to），但未写明同场人物同步转身（建议补充：{who}），易导致旁人背对说话人",
+                rule["id"], where,
+            )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1930,6 +2058,8 @@ CHECKS = {
     "camera_feasibility_guard": check_camera_feasibility_guard,
     "scene_open_and_hard_cut_guard": check_scene_open_and_hard_cut_guard,
     "performance_grounding_and_smile_guard": check_performance_grounding_and_smile_guard,
+    "solo_pull_in_and_vertical_framing_v5_guard": check_solo_pull_in_and_vertical_framing_v5_guard,
+    "low_entropy_and_turn_v5_guard": check_low_entropy_and_turn_v5_guard,
 }
 
 

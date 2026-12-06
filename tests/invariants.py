@@ -110,9 +110,9 @@ def main() -> int:
     # I7: GitHub 推送前询问用户
     assert_true("询问用户确认后再执行 `git push`" in skill_md, "I7 SKILL.md 丢失 GitHub 推送前确认红线", failures)
 
-    # I8: v4 阶段 A 新增检查默认 soft（提醒），可通过 params.mode 控制
+    # I8: v4/v5 新增检查默认 soft（提醒），可通过 params.mode 控制
     for r in (ruleset.get("rules") or []):
-        if str(r.get("stage") or "").startswith("v4-"):
+        if str(r.get("stage") or "").startswith(("v4-", "v5-")):
             mode = (r.get("params") or {}).get("mode", "soft")
             assert_true(mode == "soft", f"I8 新增规则 {r.get('id')} 未默认设为 soft 提醒（当前={mode}）", failures)
 
