@@ -1181,14 +1181,39 @@ def check_performance_and_vocal_v2_guard(rule, params, doc, unit, find: Findings
         else:
             onscreen = [str(e.get("name") or "").strip() for e in (group.get("present") or []) if isinstance(e, dict)]
         listeners = [c for c in onscreen if c and c not in speakers]
+        shot_listen_overrides = shot.get("listener_reactions") if isinstance(shot.get("listener_reactions"), dict) else {}
+        all_known_chars = {
+            str(k).strip() for k in (
+                list(acting_map.keys())
+                + list(((doc.get("assets") or {}).get("人物") or {}).keys())
+                + list(((doc.get("assets") or {}).get("角色外观锚点") or {}).keys())
+            ) if str(k).strip()
+        }
         for cname in listeners:
-            if not str((acting_map.get(cname) or {}).get("listen") or "").strip():
+            raw_listen = shot_listen_overrides.get(cname)
+            if raw_listen is None or not str(raw_listen).strip():
+                raw_listen = (acting_map.get(cname) or {}).get("listen") or ""
+            listen_str = str(raw_listen).strip()
+            if not listen_str:
                 find.add_hard(
                     "listener_reaction_missing",
                     f"{where} 未开口听者「{cname}」缺少 character_acting.listen（听人说话时的差异化反应），"
                     f"否则全片听者会被压成同一套模板零件",
                     rule["id"], where,
                 )
+            else:
+                # 防跨人名语义泄漏：未开口听者反应中不得出现本镜未入画的其他角色名
+                leaked = [
+                    other for other in all_known_chars
+                    if other != cname and other not in onscreen and other in listen_str
+                ]
+                if leaked:
+                    find.add_hard(
+                        "listener_cross_char_leak",
+                        f"{where} 未开口听者「{cname}」的听者反应含本镜未入画角色名 {leaked}，"
+                        f"会诱发模型错把离场人物塞回画框；请改为通用纯物理短句或用单镜 listener_reactions 覆写",
+                        rule["id"], where,
+                    )
 
 
 def check_shot_staging_and_anti_teleport_guard(rule, params, doc, unit, find: Findings):

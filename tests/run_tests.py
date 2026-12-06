@@ -1076,6 +1076,42 @@ def main() -> int:
             "ok": p_33p.returncode == 0,
         })
 
+        # 8.21 v3.3.1 全局 listen 含未入画其他角色名触发跨人名污染硬门
+        v33_leak_dir = tmp_root / "v33_listen_leak"
+        v33_leak_dir.mkdir(parents=True, exist_ok=True)
+        d_33lk = copy.deepcopy(d_33s)
+        d_33lk["assets"].setdefault("角色外观锚点", {})["夏洛特"] = "白衬衫黑西装"
+        d_33lk["character_acting"]["瑟琳娜"]["listen"] = "听夏洛特质问时眉心微蹙"
+        d_33lk["groups"][0]["shots"][0]["onscreen"] = ["拉斐尔", "瑟琳娜"]
+        (v33_leak_dir / "分镜.sb.json").write_text(json.dumps(d_33lk, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33lk = run_sb(["build", "--dir", str(v33_leak_dir)])
+        results.append({
+            "case": "v33_listener_cross_char_leak_blocked",
+            "expected": "listener_cross_char_leak",
+            "exit": p_33lk.returncode,
+            "ok": p_33lk.returncode == 1 and "listener_cross_char_leak" in extract_hard_codes(p_33lk),
+        })
+
+        # 8.22 v3.3.1 单镜 listener_reactions 覆写生效且自动消除“听人说话时听……时”重复前缀
+        v33_ovr_dir = tmp_root / "v33_listen_override"
+        v33_ovr_dir.mkdir(parents=True, exist_ok=True)
+        d_33ov = copy.deepcopy(d_33lk)
+        d_33ov["character_acting"]["瑟琳娜"]["listen"] = "听人辩解时下颌微绷"
+        d_33ov["groups"][0]["shots"][0]["listener_reactions"] = {"瑟琳娜": "听对方逼问时指节骤紧"}
+        (v33_ovr_dir / "分镜.sb.json").write_text(json.dumps(d_33ov, ensure_ascii=False, indent=2), encoding="utf-8")
+        p_33ov = run_sb(["build", "--dir", str(v33_ovr_dir)])
+        md_33ov = (v33_ovr_dir / ".build_staging" / "分镜.md").read_text(encoding="utf-8") if p_33ov.returncode == 0 else ""
+        results.append({
+            "case": "v33_shot_listener_reactions_override_and_no_dup_prefix",
+            "expected": "EXIT_0_OVERRIDE_CLEAN",
+            "exit": p_33ov.returncode,
+            "ok": (
+                p_33ov.returncode == 0
+                and "瑟琳娜听对方逼问时指节骤紧" in md_33ov
+                and "听人说话时听" not in md_33ov
+            ),
+        })
+
         failed = [r for r in results if not r["ok"]]
         print(json.dumps({
             "total": len(results),

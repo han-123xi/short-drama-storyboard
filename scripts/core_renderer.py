@@ -464,6 +464,14 @@ def render_direct_group(
         vo_clause = f"（{'、'.join(vo_in_group)}仅为电话/画外声音，人物全程绝不入画）" if vo_in_group else ""
         axis = _clean_for_direct(group.get("camera_lock") or "", positions)
 
+        def _fmt_listen(cname_arg: str, raw_text: str) -> str:
+            t = str(raw_text or "").strip().rstrip("。；， ")
+            if not t:
+                return ""
+            if re.match(r"^听[^。；，]{0,12}时", t):
+                return f"{cname_arg}{t}"
+            return f"{cname_arg}听人说话时{t}"
+
         cam_side = _camera_side(group)
         person_clauses = []
         listen_clauses = []
@@ -506,7 +514,7 @@ def render_direct_group(
                 str((doc.get("character_acting") or {}).get(cname, {}).get("listen") or ""), positions
             ).rstrip("。；， ")
             if listen:
-                listen_clauses.append(f"{cname}听人说话时{listen}")
+                listen_clauses.append(_fmt_listen(cname, listen))
 
         prev_link = f"承接上组末态：{_clean_for_direct(group['transition_note'], positions).rstrip('。')}。" if group.get("transition_note") else ""
         scene_lock_clause = (
@@ -581,12 +589,20 @@ def render_direct_group(
                 ]
             if others:
                 acting_map = doc.get("character_acting") or {}
+                shot_listen_overrides = shot.get("listener_reactions") if isinstance(shot.get("listener_reactions"), dict) else {}
                 reacts = []
                 for cname in others:
-                    act_note = _clean_for_direct(
-                        str((acting_map.get(cname) or {}).get("listen") or ""), positions
-                    ).rstrip("。；， ")
-                    reacts.append(f"{cname}听人说话时{act_note}" if act_note else f"{cname}双唇自然轻合、视线锁住对方")
+                    raw_note = shot_listen_overrides.get(cname)
+                    if raw_note is None or not str(raw_note).strip():
+                        raw_note = (acting_map.get(cname) or {}).get("listen") or ""
+                    act_note = _clean_for_direct(str(raw_note), positions).rstrip("。；， ")
+                    if act_note:
+                        if re.match(r"^听[^。；，]{0,12}时", act_note):
+                            reacts.append(f"{cname}{act_note}")
+                        else:
+                            reacts.append(f"{cname}听人说话时{act_note}")
+                    else:
+                        reacts.append(f"{cname}双唇自然轻合、视线锁住对方")
                 silent_clause = " 未开口人物" + "；".join(reacts) + "。"
 
         sfx_raw = str(shot.get("sfx") or "").strip().rstrip("。； ").strip("<>")
