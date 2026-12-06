@@ -33,6 +33,8 @@ def effective_params(ruleset: dict, doc: dict) -> dict:
         base["画面比例"] = doc_params["画面比例"]
     if doc_params.get("素材引用模式") in ("name", "index"):
         base["素材引用模式"] = doc_params["素材引用模式"]
+    if "精简排除词模式" in doc_params:
+        base["精简排除词模式"] = bool(doc_params["精简排除词模式"])
     return base
 
 
@@ -669,9 +671,14 @@ def render_direct_group(
     amb_raw = str(group.get("ambient_sound") or scene_amb_map.get(str(group.get("scene") or "")) or "").strip()
     ambient_clause = f" 统一环境底音：{amb_raw.rstrip('。')}。" if amb_raw else ""
 
-    # 统一将所有排除项收口至末尾独立【排除内容】段
+    # 统一将所有排除项收口至末尾独立【排除内容】段（支持 params.精简排除词模式 将默认 34 条压至 ≤8 条高危词）
     excl_items: list[str] = []
-    for item in (params.get("固定排除内容") or []):
+    base_excl_list = (
+        (params.get("精简高危排除词") or [])
+        if bool(params.get("精简排除词模式"))
+        else (params.get("固定排除内容") or [])
+    )
+    for item in base_excl_list:
         s_item = str(item).strip()
         if s_item and s_item not in excl_items:
             excl_items.append(s_item)
