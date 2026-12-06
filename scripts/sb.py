@@ -268,13 +268,15 @@ def cmd_prepare(args) -> int:
             "acting_manual_path": acting_manual_path,
             "created_at": now_iso(),
             "schema_version": "3.3",
-            "compiler_version": "3.3.1",
+            "compiler_version": "4.0.0",
             "over_budget_approved": bool(args.approve_over_budget) if over_budget else True,
+            "hard_cut_explicit": True,
         },
         "params": {
             "台词语言": args.lang,
             "画面比例": (ruleset["profiles"][args.profile].get("overrides") or {}).get("画面比例", params["画面比例"]),
             "素材引用模式": args.ref_mode,
+            "精简排除词模式": True,
         },
         "cost": {
             "dialogue_count": len(parsed["source_items"]),
