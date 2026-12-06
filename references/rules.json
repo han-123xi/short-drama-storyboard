@@ -822,6 +822,39 @@
       "desc": "单场景图锁站位硬门（v3.3.1）：拦截组头同一角色 screen_side 与 anchor 左右自相矛盾；多人同框镜强制保留画面左右占位锚；非特写镜缺失正后方背景地标词给软提醒"
     },
     {
+      "id": "N-29",
+      "layer": "M",
+      "stage": "v4-A",
+      "scope": "doc",
+      "check": "cross_group_end_state_guard",
+      "params": {
+        "mode": "soft"
+      },
+      "desc": "组间终局状态深度承接（v4-A，默认提醒，实测确认后可升 hard）：检查同场景相邻组间手持物、坐/站姿态、局部服装穿脱状态与同侧多人相对左右顺序是否断裂"
+    },
+    {
+      "id": "N-30",
+      "layer": "M",
+      "stage": "v4-A",
+      "scope": "group",
+      "check": "camera_feasibility_guard",
+      "params": {
+        "mode": "soft"
+      },
+      "desc": "单场景图机位可行性提醒（v4-A，默认提醒，实测确认后可升 hard）：单张场景图下反打中全景或提及盲区地标时提醒改为过肩/虚化/纯实墙，防模型编造原图外背景"
+    },
+    {
+      "id": "N-31",
+      "layer": "M",
+      "stage": "v4-A",
+      "scope": "doc",
+      "check": "scene_open_and_hard_cut_guard",
+      "params": {
+        "mode": "soft"
+      },
+      "desc": "新场景首镜稳轴与硬切提醒（v4-A，默认提醒）：新场景首组首镜提醒稳轴定场，扫描误写叠化/淡入等软转场词并支持 meta.hard_cut_explicit 显式硬切开关"
+    },
+    {
       "id": "J-001",
       "layer": "J",
       "scope": "doc",

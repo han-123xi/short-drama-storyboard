@@ -1617,6 +1617,213 @@ def check_spatial_anchor_and_geometry_guard(rule, params, doc, unit, find: Findi
                 )
 
 
+POSTURE_SIT_RE = re.compile(r"(坐|落座|椅上|沙发上|靠坐|端坐)")
+POSTURE_STAND_RE = re.compile(r"(站|立于|站立|伫立|迈步|走)")
+HANDOFF_EXPLAIN_RE = re.compile(r"(放下|递给|递出|递回|收起|收回|拿起|拿走|接过|交接|起身|站起|坐下|落座|脱下|脱掉|穿上|摘下|戴上|换装)")
+REVERSE_CAM_RE = re.compile(r"(反打|反向|背对|对侧|另一侧)")
+SOFT_BG_MITIGATION_RE = re.compile(r"(过肩|虚化|浅景深|散景|纯.*实墙|单色墙|遮挡)")
+SOFT_TRANSITION_RE = re.compile(r"(叠化|淡入|淡出|渐切|缓慢切到|溶解转场|融切)")
+BIG_MOVE_RE = re.compile(r"(环绕|360|急推|甩镜|大摇|疾摇|旋转运镜)")
+
+
+def _emit_by_mode(find: Findings, mode: str, code: str, msg: str, rule_id: str, where: str):
+    if str(mode or "soft").lower() == "hard":
+        find.add_hard(code, msg, rule_id, where)
+    else:
+        find.add_soft(code, msg, rule_id, where)
+
+
+def _posture_kind(text: str) -> str:
+    s = str(text or "")
+    has_sit = bool(POSTURE_SIT_RE.search(s))
+    has_stand = bool(POSTURE_STAND_RE.search(s))
+    if has_sit and not has_stand:
+        return "sit"
+    if has_stand and not has_sit:
+        return "stand"
+    return ""
+
+
+def check_cross_group_end_state_guard(rule, params, doc, unit, find: Findings):
+    """N-29（v4-A，默认 soft 提醒）：组间终局状态深度承接校验——
+    补齐 N-15 未覆盖的手持物突变、坐/站姿态突变、局部服装穿脱回滚与同侧多人相对顺序互换。"""
+    mode = params.get("mode", "soft")
+    groups = doc.get("groups") or []
+    positions = doc.get("positions") or {}
+
+    for prev_g, next_g in zip(groups, groups[1:]):
+        if prev_g.get("is_flashback") or next_g.get("is_flashback"):
+            continue
+        if str(prev_g.get("scene") or "") != str(next_g.get("scene") or ""):
+            continue
+        if next_g.get("time_jump"):
+            continue
+
+        pair_lbl = f"G{prev_g.get('n')}->G{next_g.get('n')}"
+        tnote = str(next_g.get("transition_note") or "")
+        explained = bool(HANDOFF_EXPLAIN_RE.search(tnote))
+
+        prev_exited = {str(e["name"]) for e in (prev_g.get("present") or []) if isinstance(e, dict) and e.get("exit_shot")}
+        prev_end_list = [
+            e for e in (prev_g.get("end_present") or prev_g.get("present") or [])
+            if isinstance(e, dict) and e.get("name") and str(e["name"]) not in prev_exited
+        ]
+        prev_end = {str(e["name"]): e for e in prev_end_list}
+        next_open = {
+            str(e["name"]): e for e in (next_g.get("present") or [])
+            if isinstance(e, dict) and e.get("name") and (not e.get("enter_shot") or int(e.get("enter_shot", 1)) <= 1)
+        }
+
+        prev_ov = prev_g.get("appearance_overrides") or {}
+        next_ov = next_g.get("appearance_overrides") or {}
+
+        for cname, pe in prev_end.items():
+            ne = next_open.get(cname)
+            if not ne:
+                continue
+            p_hold = str(pe.get("holding") or "").strip()
+            n_hold = str(ne.get("holding") or "").strip()
+            if p_hold and p_hold != n_hold and not explained:
+                _emit_by_mode(
+                    find, mode, "handoff_holding_drift",
+                    f"{pair_lbl} 角色「{cname}」跨组手持物不一致：上组末态「{p_hold}」→ 下组开场「{n_hold or '空手'}」，"
+                    f"且 transition_note 未交代物品交接/放下（防道具凭空出现或消失）",
+                    rule["id"], pair_lbl,
+                )
+            p_pk = _posture_kind(pe.get("posture") or "")
+            n_pk = _posture_kind(ne.get("posture") or "")
+            if p_pk and n_pk and p_pk != n_pk and not explained:
+                _emit_by_mode(
+                    find, mode, "handoff_posture_drift",
+                    f"{pair_lbl} 角色「{cname}」跨组姿态突变：上组末态「{pe.get('posture')}」→ 下组开场「{ne.get('posture')}」，"
+                    f"且 transition_note 未说明起身/落座",
+                    rule["id"], pair_lbl,
+                )
+            p_o = str(prev_ov.get(cname) or "").strip()
+            n_o = str(next_ov.get(cname) or "").strip()
+            if p_o != n_o and not explained:
+                _emit_by_mode(
+                    find, mode, "handoff_costume_override_drift",
+                    f"{pair_lbl} 角色「{cname}」局部服装状态跨组变化：上组「{p_o or '基础装'}」→ 下组「{n_o or '基础装'}」，"
+                    f"请确认是否穿帮或在 transition_note 说明穿脱",
+                    rule["id"], pair_lbl,
+                )
+
+        if str(prev_g.get("camera_side") or "A").strip().upper() == str(next_g.get("camera_side") or "A").strip().upper():
+            def _x_of(entry: dict) -> float | None:
+                pinfo = positions.get(str(entry.get("pos") or "")) or {}
+                xy = pinfo.get("xy") or pinfo.get("coord")
+                if isinstance(xy, (list, tuple)) and len(xy) >= 2:
+                    try:
+                        return float(xy[0])
+                    except Exception:
+                        return None
+                return None
+
+            shared = [c for c in prev_end if c in next_open]
+            for i in range(len(shared)):
+                for j in range(i + 1, len(shared)):
+                    c1, c2 = shared[i], shared[j]
+                    p_s1 = core_renderer._resolve_screen_side(prev_end[c1], positions, prev_g)
+                    p_s2 = core_renderer._resolve_screen_side(prev_end[c2], positions, prev_g)
+                    if p_s1 != p_s2:
+                        continue
+                    px1, px2 = _x_of(prev_end[c1]), _x_of(prev_end[c2])
+                    nx1, nx2 = _x_of(next_open[c1]), _x_of(next_open[c2])
+                    if None not in (px1, px2, nx1, nx2) and abs(px1 - px2) > 0.03 and abs(nx1 - nx2) > 0.03:
+                        if (px1 - px2) * (nx1 - nx2) < 0:
+                            _emit_by_mode(
+                                find, mode, "handoff_order_drift",
+                                f"{pair_lbl} 同侧角色「{c1}」与「{c2}」跨组相对左右顺序互换（未拍走位换边易造成邻位错乱）",
+                                rule["id"], pair_lbl,
+                            )
+
+
+def check_camera_feasibility_guard(rule, params, doc, unit, find: Findings):
+    """N-30（v4-A，默认 soft 提醒）：单场景图机位可行性提醒——
+    当单组仅绑 1 张普通场景图时，检测反打/盲区中全景诱发模型编造原图外背景的风险。"""
+    mode = params.get("mode", "soft")
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    scene_refs = [r for r in (group.get("image_refs") or []) if r.get("kind") in ("scene", "composite_scene")]
+    if len(scene_refs) != 1 or scene_refs[0].get("kind") == "composite_scene":
+        return
+
+    scene_name = str(group.get("scene") or "")
+    scene_views = (doc.get("visual_design") or {}).get("scene_views") or {}
+    view_info = scene_views.get(scene_name) if isinstance(scene_views, dict) else None
+    blind_tokens: list[str] = []
+    if isinstance(view_info, dict):
+        raw_blind = view_info.get("blind_side")
+        if isinstance(raw_blind, list):
+            blind_tokens = [str(x).strip() for x in raw_blind if str(x).strip()]
+        elif isinstance(raw_blind, str) and raw_blind.strip():
+            blind_tokens = [x.strip() for x in re.split(r"[、,，;；/]", raw_blind) if x.strip()]
+
+    g_cam_b = str(group.get("camera_side") or "").strip().upper() == "B"
+    g_where = f"G{group.get('n')}"
+    for s in (group.get("shots") or []):
+        where = f"{g_where}S{s.get('n')}"
+        scale = str(s.get("scale") or "")
+        blob = " ".join(str(s.get(k) or "") for k in ("angle", "composition", "staging", "action"))
+        is_wide_or_med = scale in ("全景", "中全景", "中景")
+        is_reverse = g_cam_b or bool(REVERSE_CAM_RE.search(blob))
+        if is_reverse and is_wide_or_med and not SOFT_BG_MITIGATION_RE.search(blob):
+            _emit_by_mode(
+                find, mode, "camera_feasibility_blind_side",
+                f"{where} 仅绑单张场景图却采用反打/反向「{scale}」且未写过肩/虚化/纯实墙遮挡，"
+                f"模型容易自由编造原图外背景；建议改为单人近景/特写+浅景深虚化，或限定正后方纯实墙地标",
+                rule["id"], where,
+            )
+        for tok in blind_tokens:
+            if len(tok) >= 2 and tok in blob:
+                _emit_by_mode(
+                    find, mode, "camera_blind_side_leak",
+                    f"{where} 背景或调度提及该场景图盲区「{tok}」，单场景图无此朝向参考，易导致空间漂移",
+                    rule["id"], where,
+                )
+                break
+
+
+def check_scene_open_and_hard_cut_guard(rule, params, doc, unit, find: Findings):
+    """N-31（v4-A，默认 soft 提醒）：新场景首镜稳轴定场 + 镜间防软转场叠化提醒。"""
+    mode = params.get("mode", "soft")
+    groups = doc.get("groups") or []
+    prev_scene = None
+    for g in groups:
+        if g.get("is_flashback"):
+            continue
+        gl = f"G{g.get('n')}"
+        cur_scene = str(g.get("scene") or "")
+        shots = g.get("shots") or []
+        is_new_scene = (cur_scene != prev_scene)
+        prev_scene = cur_scene
+
+        if is_new_scene and shots:
+            s0 = shots[0]
+            scale0 = str(s0.get("scale") or "")
+            move0 = str(s0.get("camera_move") or "")
+            present_cnt = len(g.get("present") or [])
+            if (present_cnt >= 2 and scale0 == "特写") or BIG_MOVE_RE.search(move0):
+                _emit_by_mode(
+                    find, mode, "scene_open_anchor_hint",
+                    f"{gl}S1 为新场景首组首镜（当前：{scale0}/{move0 or '无运镜'}），建议先用 1–2 秒稳轴定场镜锁死人物与家具相对位置再切入特写或大运镜",
+                    rule["id"], f"{gl}S1",
+                )
+
+        for s in shots:
+            where = f"{gl}S{s.get('n')}"
+            txt = f"{s.get('camera_move') or ''} {s.get('action') or ''}"
+            m = SOFT_TRANSITION_RE.search(txt)
+            if m:
+                _emit_by_mode(
+                    find, mode, "soft_transition_risk",
+                    f"{where} 含软转场词「{m.group(0)}」，Seedance 易生成叠化漂移；建议改为硬切（或在 meta.hard_cut_explicit 启用显式 [HARD CUT]）",
+                    rule["id"], where,
+                )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1669,6 +1876,9 @@ CHECKS = {
     "soften_budget_guard": check_soften_budget_guard,
     "onscreen_explicit_guard": check_onscreen_explicit_guard,
     "spatial_anchor_and_geometry_guard": check_spatial_anchor_and_geometry_guard,
+    "cross_group_end_state_guard": check_cross_group_end_state_guard,
+    "camera_feasibility_guard": check_camera_feasibility_guard,
+    "scene_open_and_hard_cut_guard": check_scene_open_and_hard_cut_guard,
 }
 
 

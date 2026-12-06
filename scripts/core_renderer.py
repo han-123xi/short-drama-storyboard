@@ -653,7 +653,8 @@ def render_direct_group(
             shot_no = shot.get("n") or (len(shot_lines) + 1)
             shot_lines.append(f"镜{shot_no}（{cam_str}）：{' '.join(chain_parts).strip()}")
         else:
-            shot_lines.append(f"{t0}-{t1}秒：{body.strip()}")
+            hc_prefix = "[HARD CUT] " if (bool((doc.get("meta") or {}).get("hard_cut_explicit")) and len(shot_lines) > 0) else ""
+            shot_lines.append(f"{hc_prefix}{t0}-{t1}秒：{body.strip()}")
 
     extra_style = ""
     flashback_exclusions: list[str] = []
@@ -887,6 +888,25 @@ def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str
             else:
                 lines.append(f"- **{cname}**：{info}")
         lines.append("")
+    lines.append("## 组间终局状态交接表（审片核对跨组站位/姿态/手持物/装束衔接）")
+    positions = doc.get("positions") or {}
+    for g in doc.get("groups") or []:
+        if g.get("is_flashback"):
+            continue
+        gn = g.get("n")
+        g_scene = str(g.get("scene") or "")
+        end_list = g.get("end_present") or g.get("present") or []
+        ov = g.get("appearance_overrides") or {}
+        items = []
+        for e in end_list:
+            if not isinstance(e, dict) or not e.get("name"):
+                continue
+            cn = str(e["name"])
+            side = _resolve_screen_side(e, positions, g)
+            bits = [x for x in (side, str(e.get("pos") or ""), str(e.get("posture") or ""), str(e.get("holding") or ""), str(ov.get(cn) or "")) if x]
+            items.append(f"{cn}（{'/'.join(bits)}）")
+        lines.append(f"- **G{gn} [{g_scene}] 末态**：" + ("；".join(items) if items else "无在场人物"))
+    lines.append("")
     lines.append("## 机器软提示（请审片重点关注是否合理）")
     if soft_warnings:
         for w in soft_warnings:
