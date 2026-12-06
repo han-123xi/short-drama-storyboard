@@ -855,6 +855,17 @@
       "desc": "新场景首镜稳轴与硬切提醒（v4-A，默认提醒）：新场景首组首镜提醒稳轴定场，扫描误写叠化/淡入等软转场词并支持 meta.hard_cut_explicit 显式硬切开关"
     },
     {
+      "id": "N-32",
+      "layer": "M",
+      "stage": "v4-B",
+      "scope": "shot",
+      "check": "performance_grounding_and_smile_guard",
+      "params": {
+        "mode": "soft"
+      },
+      "desc": "原地动力学防移位与笑意渐建提醒（v4-B，默认提醒）：非走位镜拦截未登记步态移位词、禁冻结句、提醒笑意由眼及唇渐建防闭眼崩嘴"
+    },
+    {
       "id": "J-001",
       "layer": "J",
       "scope": "doc",

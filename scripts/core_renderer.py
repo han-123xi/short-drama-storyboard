@@ -881,10 +881,13 @@ def render_auditor_packet(doc: dict, sb_sha256: str, soft_warnings: list) -> str
         lines.append("## 本集全员演技设定（凡开口必有戏，审片逐人核查）")
         for cname, info in char_acting.items():
             if isinstance(info, dict):
+                base = str(info.get("baseline") or "").strip()
+                tell = str(info.get("tell") or "").strip()
                 intent = str(info.get("intent") or "未填").strip()
                 rhythm = str(info.get("rhythm") or "未填").strip()
                 avoid = str(info.get("avoid") or "未填").strip()
-                lines.append(f"- **{cname}**：意图={intent} ｜ 节奏与声调={rhythm} ｜ 避雷={avoid}")
+                prefix = f"基线={base} ｜ 偏离指纹={tell} ｜ " if (base or tell) else ""
+                lines.append(f"- **{cname}**：{prefix}意图={intent} ｜ 节奏与声调={rhythm} ｜ 避雷={avoid}")
             else:
                 lines.append(f"- **{cname}**：{info}")
         lines.append("")

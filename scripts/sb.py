@@ -291,6 +291,7 @@ def cmd_prepare(args) -> int:
             "motif_prop": "",
             "scene_lights": "",
             "scene_ambient": {sname: "" for sname in scenes},
+            "scene_views": {sname: {"visible_facing": "", "blind_side": ""} for sname in scenes},
         },
         "assets": {
             "人物": chars,
@@ -303,7 +304,7 @@ def cmd_prepare(args) -> int:
         },
         "vo_characters": vo_speakers,
         "character_acting": {
-            spk: {"intent": "", "rhythm": "", "avoid": "", "listen": ""}
+            spk: {"baseline": "", "tell": "", "intent": "", "rhythm": "", "avoid": "", "listen": ""}
             for spk in parsed["speakers"]
         },
         "source_items": parsed["source_items"],

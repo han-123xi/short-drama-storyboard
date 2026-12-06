@@ -1824,6 +1824,56 @@ def check_scene_open_and_hard_cut_guard(rule, params, doc, unit, find: Findings)
                 )
 
 
+LOCOMOTION_STEP_RE = re.compile(r"(前迈|迈出.{0,3}步|后退.{0,3}步|退后.{0,3}步|大步逼近|上前.{0,3}步|凑近.{0,2}步|绕到.{0,4}侧|踱步)")
+FROZEN_PHRASE_RE = re.compile(r"(一直锁着|始终盯着不动|全程保持微笑|一直保持.{0,4}表情|僵持不动|一动不动|定格不动|死死锁住不动)")
+ABRUPT_SMILE_RE = re.compile(r"(露齿大笑|咧嘴笑|哈哈大笑|突然笑开|满脸笑容|灿烂微笑|大张嘴笑)")
+
+
+def check_performance_grounding_and_smile_guard(rule, params, doc, unit, find: Findings):
+    """N-32（v4-B，默认 soft 提醒）：原地动力学防移位、禁冻结句、笑意渐建防闭眼假笑。"""
+    mode = params.get("mode", "soft")
+    group = unit["group"]
+    shot = unit["shot"]
+    where = f"G{group.get('n')}S{shot.get('n')}"
+    blob = " ".join(str(shot.get(k) or "") for k in ("pre_beat", "perceive", "action", "residue"))
+    if not blob.strip():
+        return
+
+    # 1) 非走位/入离场镜含位移步态词 -> 提醒改为原地动力学
+    shot_n = int(shot.get("n") or 0)
+    has_move_to = bool(shot.get("move_to"))
+    is_enter_or_exit = any(
+        isinstance(e, dict) and (int(e.get("enter_shot") or 0) == shot_n or int(e.get("exit_shot") or 0) == shot_n)
+        for e in (group.get("present") or [])
+    )
+    m_loco = LOCOMOTION_STEP_RE.search(blob)
+    if m_loco and not has_move_to and not is_enter_or_exit:
+        _emit_by_mode(
+            find, mode, "untracked_locomotion_risk",
+            f"{where} 含位移步态词「{m_loco.group(0)}」但未登记 shot.move_to 或入离场，易导致人物偏离固定站位；"
+            f"请改为原地重心微倾/肩颈前探等原地动力学动作，或登记 move_to",
+            rule["id"], where,
+        )
+
+    # 2) 冻结句 -> 提醒改为带呼吸与眨眼的动态保持
+    m_frz = FROZEN_PHRASE_RE.search(blob)
+    if m_frz:
+        _emit_by_mode(
+            find, mode, "frozen_phrase_risk",
+            f"{where} 含冻结句「{m_frz.group(0)}」，易导致人物被模型冻成蜡像；请改为带自然胸腔呼吸、轻眨眼与视线落点的动态保持",
+            rule["id"], where,
+        )
+
+    # 3) 突兀大笑词 -> 提醒改为由眼及唇渐建（防闭眼崩嘴假笑）
+    m_smi = ABRUPT_SMILE_RE.search(blob)
+    if m_smi:
+        _emit_by_mode(
+            find, mode, "abrupt_smile_risk",
+            f"{where} 含突兀大笑词「{m_smi.group(0)}」，Seedance 易演成闭眼张嘴崩脸；建议改为眼尾微松再牵动唇角 2 毫米的由眼及唇渐建写法",
+            rule["id"], where,
+        )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -1879,6 +1929,7 @@ CHECKS = {
     "cross_group_end_state_guard": check_cross_group_end_state_guard,
     "camera_feasibility_guard": check_camera_feasibility_guard,
     "scene_open_and_hard_cut_guard": check_scene_open_and_hard_cut_guard,
+    "performance_grounding_and_smile_guard": check_performance_grounding_and_smile_guard,
 }
 
 
