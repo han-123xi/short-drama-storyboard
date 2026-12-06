@@ -123,9 +123,9 @@ def main() -> int:
 
         f2 = core_validator.validate(d2, ruleset, direct_tpl_text=tpl_direct)
         s2 = {w["code"] for w in f2.soft}
+        h2 = {e["code"] for e in f2.hard}
         for need in (
             "solo_shot_pull_in_risk",
-            "vague_costume_color_risk",
             "hat_stereotype_risk",
             "vertical_crowd_flat_risk",
             "mixed_costume_in_group_risk",
@@ -133,7 +133,41 @@ def main() -> int:
             "move_turn_sync_risk",
         ):
             if need not in s2:
-                failures.append(f"N-33/N-34 未捕获 {need}（soft={sorted(s2)}）")
+                failures.append(f"N-33/N-34 未捕获软提醒 {need}（soft={sorted(s2)}）")
+        if "vague_costume_color_risk" not in h2:
+            failures.append(f"N-35 未将泛指服装色词升级为硬门拦截（hard={sorted(h2)}, soft={sorted(s2)}）")
+
+        # 4) N-35 专项硬门测试：指定人物资产图强绑定 + appearance_overrides 泛指词 + costume_map 错键拦截
+        d3 = copy.deepcopy(base)
+        d3["groups"][0]["appearance_overrides"] = {c1: "改穿素色礼服出席"}
+        core_renderer.normalize_doc(d3, ruleset)
+        h3 = {e["code"] for e in core_validator.validate(d3, ruleset, direct_tpl_text=tpl_direct).hard}
+        if "vague_costume_color_risk" not in h3:
+            failures.append(f"N-35 未拦截 appearance_overrides 泛指服装词（hard={sorted(h3)}）")
+
+        d4 = copy.deepcopy(base)
+        d4["groups"][0]["costume_map"] = {c1: f"{c1}-不存在的造型"}
+        core_renderer.normalize_doc(d4, ruleset)
+        h4 = {e["code"] for e in core_validator.validate(d4, ruleset, direct_tpl_text=tpl_direct).hard}
+        if "costume_map_asset_missing" not in h4:
+            failures.append(f"N-35 未拦截无效 costume_map 造型键（hard={sorted(h4)}）")
+
+        d5 = copy.deepcopy(base)
+        # 用户只给了变体造型键名，AI 漏填 costume_map 导致漏绑人物资产图
+        d5["assets"]["人物"].pop(c1, None)
+        d5["assets"]["人物"][f"{c1}-睡袍"] = str(ca)
+        core_renderer.normalize_doc(d5, ruleset)
+        h5 = {e["code"] for e in core_validator.validate(d5, ruleset, direct_tpl_text=tpl_direct).hard}
+        if "char_asset_ref_missing" not in h5:
+            failures.append(f"N-35 未拦截已提供用户资产图但漏绑进 image_refs（hard={sorted(h5)}）")
+
+        # 正确指定 costume_map 并采用精确色名后应 0 硬门错误
+        d5_ok = copy.deepcopy(d5)
+        d5_ok["groups"][0]["costume_map"] = {c1: f"{c1}-睡袍"}
+        core_renderer.normalize_doc(d5_ok, ruleset)
+        h5_ok = [e["code"] for e in core_validator.validate(d5_ok, ruleset, direct_tpl_text=tpl_direct).hard]
+        if h5_ok:
+            failures.append(f"N-35 正确绑定用户人物资产图后仍误报硬门：{h5_ok}")
 
     print(json.dumps({"ok": not failures, "skill_bytes": skill_bytes, "failures": failures}, ensure_ascii=False, indent=2))
     return 0 if not failures else 1

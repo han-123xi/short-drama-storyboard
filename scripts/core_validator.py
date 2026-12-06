@@ -1876,7 +1876,11 @@ def check_performance_grounding_and_smile_guard(rule, params, doc, unit, find: F
 
 
 SOLO_PULL_IN_RE = re.compile(r"(对方眼底|对方脸上|对方眼神|观察对方反应|看穿对方|见画左伸手|见画右伸手|见画左神色|见画右神色|察觉画右眼神|察觉画左眼神)")
-VAGUE_COSTUME_RE = re.compile(r"(浅色吊带睡裙|浅色睡裙|浅色连衣裙|浅色短裙|深色西装身影|浅色上衣)")
+VAGUE_COSTUME_RE = re.compile(
+    r"(浅色(?:吊带)?睡裙|浅色连衣裙|浅色短裙|浅色长裙|浅色裙子|浅色礼服|浅色上衣|浅色衬衫|浅色外套|浅色睡衣|浅色睡袍"
+    r"|深色西装身影|深色连衣裙|深色礼服|深色外套|深色上衣|深色衬衫|深色(?:吊带)?睡裙|深色睡衣|深色短裙|深色长裙"
+    r"|素色(?:吊带)?睡裙|素色连衣裙|素色礼服|素色外套|素色上衣|暗色西装|暗色礼服|暗色连衣裙|暗色外套)"
+)
 HAT_ROLE_RE = re.compile(r"(搬运工|保安|门卫)")
 VERTICAL_DEPTH_RE = re.compile(r"(前景|后半步|右后|左后|纵深|虚焦|错落|三角)")
 COSTUME_SWAP_ACT_RE = re.compile(r"(脱下睡袍|褪下外层|脱掉外套|换上.{0,6}(裙|服|衣))")
@@ -1886,16 +1890,15 @@ TURN_SYNC_RE = re.compile(r"(转身|侧身|转头|回身|面向画左|面向画�
 def check_solo_pull_in_and_vertical_framing_v5_guard(rule, params, doc, unit, find: Findings):
     """N-33（v5-A，默认 soft 提醒）：
     1) 单人镜防强双人拉人贴脸词；
-    2) 已绑人物图防泛指服装色词串色；
-    3) 搬运工/保安防鸭舌帽/制服帽强先验；
-    4) 9:16 竖屏 >=3 人中景提醒纵深三角构图（防贴墙排排站与随从挤中间）。"""
+    2) 搬运工/保安防鸭舌帽/制服帽强先验；
+    3) 9:16 竖屏 >=3 人中景提醒纵深三角构图（防贴墙排排站与随从挤中间）。
+    （注：已绑人物图防泛指服装色词已由用户拍板升级为 N-35 硬门。）"""
     mode = params.get("mode", "soft")
     group = unit["group"]
     if group.get("is_flashback"):
         return
     gl = f"G{group.get('n')}"
     is_vertical = str(core_renderer.effective_params(doc.get("_ruleset_cache") or {}, doc).get("画面比例") or "9:16") == "9:16"
-    has_char_refs = any(r.get("kind") == "character" for r in (group.get("image_refs") or []))
     excl_blob = " ".join(str(x) for x in (group.get("extra_exclusions") or []))
 
     group_blob = f"{group.get('props_state') or ''} {group.get('camera_lock') or ''}"
@@ -1917,15 +1920,6 @@ def check_solo_pull_in_and_vertical_framing_v5_guard(rule, params, doc, unit, fi
                     rule["id"], where,
                 )
 
-        if has_char_refs:
-            m_vag = VAGUE_COSTUME_RE.search(body)
-            if m_vag:
-                _emit_by_mode(
-                    find, mode, "vague_costume_color_risk",
-                    f"{where} 含泛指服装词「{m_vag.group(0)}」，易被同场另一服装串色；请对照人物资产图或 project_truth.look_cards 写精确颜色与剪裁",
-                    rule["id"], where,
-                )
-
         scale = str(s.get("scale") or "")
         if is_vertical and len(onscreen) >= 3 and scale in ("中景", "中全景", "全景"):
             if not VERTICAL_DEPTH_RE.search(f"{comp} {stg}"):
@@ -1943,6 +1937,100 @@ def check_solo_pull_in_and_vertical_framing_v5_guard(rule, params, doc, unit, fi
             f"{gl} 出现强职业先验角色「{m_hat.group(0)}」但未正向写明「露出发际线的短发…」且 extra_exclusions 未排除鸭舌帽/制服帽，极易被模型自动扣帽",
             rule["id"], gl,
         )
+
+
+def check_char_asset_costume_hard_guard(rule, params, doc, unit, find: Findings):
+    """N-35（v5.0.1 硬门）：指定人物资产图强绑定 + 已绑人物图严禁泛指服装色词。
+    1) group.costume_map 指定的造型键必须在 assets.人物/单人切图 中真实存在且路径非空；
+    2) 非回忆组：已在 assets.人物 提供资产图的非 VO 在场角色必须绑定进本组 image_refs；
+    3) 本组已绑定人物资产图时，严禁在单镜正文、appearance_overrides 或 props_state 使用泛指服装色词。"""
+    group = unit["group"]
+    gl = f"G{group.get('n')}"
+    assets = doc.get("assets") or {}
+    char_assets = assets.get("人物") or {}
+    single_assets = assets.get("单人切图") or {}
+    vo_roles = set(doc.get("vo_characters") or [])
+    for a in (group.get("audio_refs") or []):
+        if a.get("voice_only"):
+            vo_roles.add(str(a.get("speaker") or "").strip())
+
+    # 1) costume_map 校验：指定的造型键名必须在用户资产中存在且非空
+    cmap = group.get("costume_map") or {}
+    if isinstance(cmap, dict):
+        for cname, asset_key in cmap.items():
+            ak = str(asset_key or "").strip()
+            if not ak:
+                continue
+            c_path = str(char_assets.get(ak) or single_assets.get(ak) or "").strip()
+            if not c_path:
+                find.add_hard(
+                    "costume_map_asset_missing",
+                    f"{gl} costume_map 为「{cname}」指定的造型资产「{ak}」未在 assets.人物/单人切图 中找到有效路径；"
+                    f"请严格使用用户指定的人物资产图键名",
+                    rule["id"], gl,
+                )
+
+    # 2) 非回忆组：用户已在 assets.人物 提供资产图的非 VO 在场角色，必须绑定进 image_refs
+    char_refs = [
+        r for r in (group.get("image_refs") or [])
+        if r.get("kind") == "character" and str(r.get("path") or "").strip()
+    ]
+    bound_names = {str(r.get("name") or "").strip() for r in char_refs}
+    if not group.get("is_flashback"):
+        for e in (group.get("present") or []):
+            if not isinstance(e, dict):
+                continue
+            cname = str(e.get("name") or e.get("character") or "").strip()
+            if not cname or cname in vo_roles:
+                continue
+            has_user_asset = any(
+                (ak == cname or ak.startswith((f"{cname}-", f"{cname}·", f"{cname}_")))
+                and str(av or "").strip()
+                for ak, av in char_assets.items()
+            )
+            if has_user_asset and cname not in bound_names:
+                find.add_hard(
+                    "char_asset_ref_missing",
+                    f"{gl} 在场角色「{cname}」已在用户资产（assets.人物）提供人物资产图，但本组 image_refs 未绑定；"
+                    f"请检查 group.costume_map 或参考图绑定，严格使用用户指定的人物资产图",
+                    rule["id"], gl,
+                )
+
+    # 3) 已绑人物资产图时，严禁使用泛指服装色词
+    if char_refs:
+        ov_map = group.get("appearance_overrides") or {}
+        if isinstance(ov_map, dict):
+            for cname, ov_txt in ov_map.items():
+                m_ov = VAGUE_COSTUME_RE.search(str(ov_txt or ""))
+                if m_ov:
+                    find.add_hard(
+                        "vague_costume_color_risk",
+                        f"{gl} appearance_overrides[{cname}] 含泛指服装词「{m_ov.group(0)}」，易被同场服装串色；"
+                        f"请严格使用用户指定人物资产图造型，对照原图或 project_truth.look_cards 写明精确颜色与剪裁",
+                        rule["id"], gl,
+                    )
+        m_ps = VAGUE_COSTUME_RE.search(str(group.get("props_state") or ""))
+        if m_ps:
+            find.add_hard(
+                "vague_costume_color_risk",
+                f"{gl} props_state 含泛指服装词「{m_ps.group(0)}」，易被同场服装串色；"
+                f"请严格使用用户指定人物资产图造型，写明精确颜色与剪裁或直接对齐 @角色名 资产图",
+                rule["id"], gl,
+            )
+        for s in (group.get("shots") or []):
+            where = f"{gl}S{s.get('n')}"
+            body = " ".join(
+                str(s.get(k) or "")
+                for k in ("composition", "staging", "pre_beat", "perceive", "action", "residue")
+            )
+            m_vag = VAGUE_COSTUME_RE.search(body)
+            if m_vag:
+                find.add_hard(
+                    "vague_costume_color_risk",
+                    f"{where} 含泛指服装词「{m_vag.group(0)}」，易被同场另一服装串色；"
+                    f"请严格使用用户指定人物资产图，对照原图或 project_truth.look_cards 写明精确颜色与剪裁",
+                    rule["id"], where,
+                )
 
 
 def check_low_entropy_and_turn_v5_guard(rule, params, doc, unit, find: Findings):
@@ -2060,6 +2148,7 @@ CHECKS = {
     "performance_grounding_and_smile_guard": check_performance_grounding_and_smile_guard,
     "solo_pull_in_and_vertical_framing_v5_guard": check_solo_pull_in_and_vertical_framing_v5_guard,
     "low_entropy_and_turn_v5_guard": check_low_entropy_and_turn_v5_guard,
+    "char_asset_costume_hard_guard": check_char_asset_costume_hard_guard,
 }
 
 
