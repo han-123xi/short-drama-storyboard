@@ -1,8 +1,8 @@
 {
-  "version": "5.0.0",
-  "ruleset_id": "short-drama-sb-v5.0.0",
+  "version": "5.0.2",
+  "ruleset_id": "short-drama-sb-v5.0.2",
   "project": "短剧分镜编译 · Seedance 2.5 一次成片引擎",
-  "updated_at": "2026-12-06",
+  "updated_at": "2026-12-07",
   "params": {
     "默认风格": "short-drama-real",
     "目标模型": "Seedance 2.5",
@@ -348,7 +348,7 @@
       "scope": "group",
       "check": "axis_lock",
       "params": {},
-      "desc": "每组必须声明固定观察机位与轴线侧，全组严禁越轴换边"
+      "desc": "每组必须声明场景固定空间格局与同侧180°轴线（场景原貌与人与场景相对位置固定，机位在轴线同侧自由变化，严禁越轴换边）"
     },
     {
       "id": "GRP-008",
@@ -905,6 +905,17 @@
       "check": "char_asset_costume_hard_guard",
       "params": {},
       "desc": "指定人物资产图强绑定与防泛指服装色词硬门（v5.0.1，用户拍板升级硬门）：① 已绑定人物资产图时，严禁在单镜正文、appearance_overrides 或 props_state 中使用泛指服装色词，必须严格使用用户指定的人物资产图造型或对照原图/project_truth.look_cards 写明精确颜色与剪裁；② group.costume_map 指定的造型键名必须在 assets.人物/单人切图 中真实存在且非空；③ 非回忆组中已在 assets.人物 提供资产图的非 VO 在场角色严禁漏绑进 image_refs"
+    },
+    {
+      "id": "N-36",
+      "layer": "M",
+      "stage": "v5-B",
+      "scope": "group",
+      "check": "scene_invariant_free_camera_v5_guard",
+      "params": {
+        "mode": "soft"
+      },
+      "desc": "场景原貌不变 + 人与场景相对固定 + 机位自由变化防畸变提醒（v5.0.2 / P-13，默认提醒）：① 拦截 camera_lock 把空间固定错写成“机位固定于某一点不动”导致模型强行旋转斜桌、删家具与拉裂门框；② 拦截 50mm 假单人跨桌推物/放物中近景诱发门洞居中穿框；③ 拦截 2–3 秒短镜强行跨“室内→门洞→走廊”拓扑穿行；④ 提醒非门口角色的单人近景清除跨墙远端房门/矮柜等候椅等词面污染"
     },
     {
       "id": "J-001",

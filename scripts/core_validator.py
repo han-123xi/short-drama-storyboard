@@ -148,7 +148,7 @@ def check_axis_lock(rule, params, doc, unit, find: Findings):
         return
     cam = str(group.get("camera_lock") or "").strip()
     if len(cam) < 6:
-        find.add_hard("axis_lock_missing", f"{where} 未声明固定观察机位与轴线侧（camera_lock）", rule["id"], where)
+        find.add_hard("axis_lock_missing", f"{where} 未声明场景固定空间格局与同侧轴线（camera_lock）", rule["id"], where)
         return
     if any(bad in cam for bad in ("自由越轴", "正反打跨轴", "两侧对切换边")):
         find.add_hard("axis_crossed", f"{where} camera_lock 含有越轴换边表述，违反组内轴线锁", rule["id"], where)
@@ -2090,6 +2090,75 @@ def check_low_entropy_and_turn_v5_guard(rule, params, doc, unit, find: Findings)
             )
 
 
+RIGID_CAMERA_LOCK_RE = re.compile(r"(机位固定于|机位固定设于|单一固定机位|固定机位不动)")
+SOLO_CROSS_DESK_RE = re.compile(r"(沿.{0,6}桌面.{0,4}推|推向画[左右]|推到.{0,6}面前|推近.{0,4}[厘寸点]|放到.{0,6}桌面中央)")
+SHORT_DOORWAY_TRAVERSE_RE = re.compile(r"(走出.{0,12}(?:房门|木门|玻璃门).{0,12}走廊|跨出.{0,12}(?:房门|木门|玻璃门).{0,12}走廊|绕过.{0,12}门.{0,12}(?:走出|走廊))")
+SOLO_FAR_FURNITURE_POLLUTION_RE = re.compile(r"(磨砂玻璃门|门把手|储物矮柜与.{0,6}等候椅|储物矮柜.{0,6}等候椅)")
+
+
+def check_scene_invariant_free_camera_v5_guard(rule, params, doc, unit, find: Findings):
+    """N-36（v5-B / P-13，默认 soft 提醒）：场景原貌不变 + 人与场景相对固定 + 机位自由变化防畸变检查。"""
+    mode = params.get("mode", "soft")
+    group = unit["group"]
+    if group.get("is_flashback"):
+        return
+    gl = f"G{group.get('n')}"
+
+    cam_lock = str(group.get("camera_lock") or "")
+    m_rigid = RIGID_CAMERA_LOCK_RE.search(cam_lock)
+    if m_rigid:
+        _emit_by_mode(
+            find, mode, "rigid_single_camera_lock_risk",
+            f"{gl} camera_lock 含死锁单点机位词「{m_rigid.group(0)}」，易迫使模型为迁就锁死机位把原图斜置桌椅转平或删改家具；"
+            f"请按 P-13 改为锁定「场景原貌不变、人物与场景三维相对位置固定，机位在轴线同侧自由变化」",
+            rule["id"], gl,
+        )
+
+    present_anchor = {}
+    positions = doc.get("positions") or {}
+    for e in (group.get("present") or []):
+        if isinstance(e, dict) and e.get("name"):
+            pname = str(e["name"]).strip()
+            pinfo = positions.get(str(e.get("pos") or "")) or {}
+            present_anchor[pname] = f"{e.get('anchor') or ''} {pinfo.get('anchor') or ''} {pinfo.get('label') or ''}"
+
+    for s in (group.get("shots") or []):
+        where = f"{gl}S{s.get('n')}"
+        onscreen = [str(x).strip() for x in (s.get("onscreen") or []) if str(x).strip()]
+        scale = str(s.get("scale") or "")
+        secs = float(s.get("seconds") or 0)
+        comp = str(s.get("composition") or "")
+        act = str(s.get("action") or "")
+
+        if len(onscreen) == 1 and scale in ("中近景", "中景") and SOLO_CROSS_DESK_RE.search(act):
+            _emit_by_mode(
+                find, mode, "solo_cross_desk_warp_risk",
+                f"{where} 为单人「{scale}」却含跨桌推物/放物交互动作，模型易强拉宽画幅成双人并扯裂房门与桌面透视；"
+                f"建议改为双人隔桌中景，或不含门墙的纯桌面手部特写",
+                rule["id"], where,
+            )
+
+        if secs <= 3.0 and SHORT_DOORWAY_TRAVERSE_RE.search(f"{comp} {act}"):
+            _emit_by_mode(
+                find, mode, "short_shot_doorway_traverse_risk",
+                f"{where} 仅 {int(secs) if secs.is_integer() else secs}s 短镜强行跨越「室内→门洞→走廊」三维拓扑边界，极易触发门框与走廊压扁拧腿畸变；"
+                f"建议拆分为走到门前推门跨出后硬切走廊纯实墙近景",
+                rule["id"], where,
+            )
+
+        if len(onscreen) == 1 and scale == "近景":
+            anchor_txt = present_anchor.get(onscreen[0], "")
+            if "门" not in anchor_txt:
+                m_far = SOLO_FAR_FURNITURE_POLLUTION_RE.search(comp)
+                if m_far:
+                    _emit_by_mode(
+                        find, mode, "solo_far_door_pollution_risk",
+                        f"{where} 为非门口角色（{onscreen[0]}）的单人近景，但构图提及跨墙远端家具/门件「{m_far.group(0)}」，"
+                        f"易诱发门把手贴脸或家具瞬移；请仅保留该角色正后方纯实墙/弱虚化柔光背景",
+                        rule["id"], where,
+                    )
+
+
 CHECKS = {
     "min_count": check_min_count,
     "range": check_range,
@@ -2149,6 +2218,7 @@ CHECKS = {
     "solo_pull_in_and_vertical_framing_v5_guard": check_solo_pull_in_and_vertical_framing_v5_guard,
     "low_entropy_and_turn_v5_guard": check_low_entropy_and_turn_v5_guard,
     "char_asset_costume_hard_guard": check_char_asset_costume_hard_guard,
+    "scene_invariant_free_camera_v5_guard": check_scene_invariant_free_camera_v5_guard,
 }
 
 

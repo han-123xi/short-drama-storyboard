@@ -169,6 +169,29 @@ def main() -> int:
         if h5_ok:
             failures.append(f"N-35 正确绑定用户人物资产图后仍误报硬门：{h5_ok}")
 
+        # 5) N-36 专项软提醒测试（P-13 场景不变 + 人与场景相对固定 + 机位自由变化防畸变）
+        d6 = copy.deepcopy(base)
+        core_renderer.normalize_doc(d6, ruleset)
+        g6 = d6["groups"][0]
+        g6["camera_lock"] = "机位固定于诊所接待室前侧平视轴线"
+        g6["shots"][0]["onscreen"] = [c1]
+        g6["shots"][0]["scale"] = "中近景"
+        g6["shots"][0]["action"] = f"{c1}将现金信封沿浅原木桌面推向画左"
+        g6["shots"][1]["onscreen"] = [c1]
+        g6["shots"][1]["scale"] = "近景"
+        g6["shots"][1]["composition"] = "单人近景居画左三分线，画右留出后墙浅原木储物矮柜与浅灰等候椅虚化负空间"
+        g6["shots"][2]["seconds"] = 3
+        g6["shots"][2]["action"] = f"{c1}起身绕过敞开磨砂玻璃门走出走廊实墙边"
+        s6 = {w["code"] for w in core_validator.validate(d6, ruleset, direct_tpl_text=tpl_direct).soft}
+        for need in (
+            "rigid_single_camera_lock_risk",
+            "solo_cross_desk_warp_risk",
+            "short_shot_doorway_traverse_risk",
+            "solo_far_door_pollution_risk",
+        ):
+            if need not in s6:
+                failures.append(f"N-36 未捕获防畸变提醒 {need}（soft={sorted(s6)}）")
+
     print(json.dumps({"ok": not failures, "skill_bytes": skill_bytes, "failures": failures}, ensure_ascii=False, indent=2))
     return 0 if not failures else 1
 
